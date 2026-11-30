@@ -8,7 +8,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.ai import gateway
-from app.compliance.models import (Assessment, Control, Evidence, Finding, Obligation,
+from app.compliance.models import (Assessment, Control, ControlSelfAssessment, Evidence, Finding, Obligation,
                                    ObligationControlMap, OrganisationProfile, Risk)
 from app.corpus.models import Document, DocumentVersion, Provision, ProvisionVersion
 from app.platform.governance import audit, record_approval
@@ -378,6 +378,12 @@ def control_detail(control_id: str, db: Session = Depends(get_db), user: AppUser
     data["assessments"] = [_assessment_dto(a, names, c) for a in
                            db.scalars(select(Assessment).where(Assessment.control_id == c.id)
                                       .order_by(Assessment.assessed_at.desc()))] if wa else []
+    data["self_assessments"] = [{"design_answer": s.design_answer, "operating_answer": s.operating_answer,
+                                 "comment": s.comment, "submitted_by": names.get(sid(s.submitted_by)),
+                                 "submitted_at": iso(s.submitted_at)} for s in
+                                db.scalars(select(ControlSelfAssessment).where(ControlSelfAssessment.control_id == c.id)
+                                           .order_by(ControlSelfAssessment.submitted_at.desc()).limit(5))
+                                ] if allows(user, "self_assessment", "R") else []
     return ResponseWrapper(data=data)
 
 

@@ -8,6 +8,7 @@ type OwnedControl = {
   id: string; title: string; source_changed: boolean; status: "NEEDS_EVIDENCE" | "PENDING_REVIEW" | "ACCEPTED" | "EFFECTIVE";
   signed_off_at: string | null; evidence: { total: number; accepted: number; pending: number; rejected: number };
   evidence_items: Ev[];
+  self_assessment: { design_answer: Ans; operating_answer: Ans; comment: string | null; submitted_at: string } | null;
   obligations: { obligation_id: string; summary: string; provision_version_id: string; number_label: string; canonical_number: string; version_number: number }[];
 };
 type Act = {
@@ -19,9 +20,15 @@ type OwnedFinding = {
   id: string; title: string; severity: string; state: string; source_type: string; created_at: string; target_closure_date: string | null;
   raised_by: string | null; needs_plan: boolean; actions: Act[];
 };
+
+type Ans = "YES" | "PARTIAL" | "NO";
+type OwnedObligation = { obligation_id: string; summary: string; state: string; deadline: string | null; provision_version_id: string;
+  number_label: string; canonical_number: string; version_number: number; has_control: boolean };
 type Summary = { controls: number; needs_evidence: number; pending_review: number; open_findings: number; needs_plan: number;
-  overdue_actions: number; due_soon_actions: number; due_soon_days: number };
-type Workspace = { summary: Summary; controls: OwnedControl[]; findings: OwnedFinding[] };
+  overdue_actions: number; due_soon_actions: number; due_soon_days: number;
+  obligations: number; obligations_without_control: number };
+type Workspace = { summary: Summary; controls: OwnedControl[]; findings: OwnedFinding[]; owned_obligations: OwnedObligation[] };
+const ANS_LABEL: Record<Ans, string> = { YES: "Ya", PARTIAL: "Sebagian", NO: "Tidak" };
 
 const WINDOW: Record<string, number> = { CRITICAL: 30, HIGH: 60, MEDIUM: 90, LOW: 180 };
 const SOURCE: Record<string, string> = { COVERAGE_GAP: "Dari pindaian kesenjangan", ASSESSMENT: "Dari hasil asesmen", EVIDENCE_GAP: "Bukti tidak tersedia", MANUAL: "Dicatat manual" };
@@ -67,6 +74,16 @@ export function KontrolSaya({ ctx }: { ctx: Ctx }) {
         {s.needs_evidence === 0 && w.controls.length > 0 && <p className="small muted">Tidak ada kontrol yang menunggu bukti dari Anda.</p>}
       </div>
       <aside>
+          <section className="panel">
+          <div className="between"><h2 style={{ margin: 0 }}>Kewajiban saya</h2>
+            <span className="badge blue">{w.owned_obligations.length}</span></div>
+          {w.owned_obligations.length ? <ul className="list" style={{ marginTop: 6 }}>{w.owned_obligations.map(o => <li key={o.obligation_id}>
+            <button type="button" className="cite" onClick={() => ctx.openCite(o.provision_version_id)}>{o.canonical_number} v{o.version_number} {o.number_label}</button>
+            <div className="small muted">{o.summary}</div>
+            {o.deadline && <div className="small muted">Tenggat: {o.deadline}</div>}
+            {!o.has_control && <span className="badge red">Belum ada kontrol</span>}
+          </li>)}</ul> : <Empty>Belum ada kewajiban yang ditetapkan kepada Anda.</Empty>}
+        </section>
         <section className="panel">
           <div className="between"><h2 style={{ margin: 0 }}>Temuan untuk Anda</h2>
             <span className={`badge ${w.findings.length ? "red" : "green"}`}>{w.findings.length ? `${w.findings.length} terbuka` : "Tidak ada"}</span></div>
@@ -83,6 +100,11 @@ function ControlCard({ c, ctx, onDone }: { c: OwnedControl; ctx: Ctx; onDone: ()
   const [desc, setDesc] = useState("");
   const { run, busy } = useAction(ctx.notify, () => { setFile(null); setDesc(""); onDone(); });
   const [label, tone] = BADGE[c.status];
+  const [sa, setSa] = useState(false);
+  const [design, setDesign] = useState<Ans>("YES");
+  const [oper, setOper] = useState<Ans>("YES");
+  const [saNote, setSaNote] = useState("");
+  const needNote = design !== "YES" || oper !== "YES";
   const askEvidence = c.status === "NEEDS_EVIDENCE" || c.source_changed;
 
   const send = () => file && run(async () => {
@@ -118,6 +140,28 @@ function ControlCard({ c, ctx, onDone }: { c: OwnedControl; ctx: Ctx; onDone: ()
         {e.state === "REJECTED" && e.review_rationale && <div className="small" style={{ color: "var(--red)" }}>Alasan ditolak: {e.review_rationale}</div>}
       </li>)}</ul>
     </details>}
+
+        <div style={{ marginTop: 10 }}>
+      {c.self_assessment && <p className="small muted" style={{ margin: "0 0 6px" }}>
+        Self-assessment terakhir {fmtDate(c.self_assessment.submitted_at)}: rancangan {ANS_LABEL[c.self_assessment.design_answer]}, pelaksanaan {ANS_LABEL[c.self_assessment.operating_answer]}.
+      </p>}
+      {!sa && <button className="btn sm" onClick={() => setSa(true)}>{c.self_assessment ? "Perbarui self-assessment" : "Isi self-assessment"}</button>}
+      {sa && <div className="form">
+        <label className="field">Apakah kontrol ini dirancang sesuai kewajiban?
+          <select value={design} onChange={e => setDesign(e.target.value as Ans)}>{(["YES", "PARTIAL", "NO"] as Ans[]).map(a => <option key={a} value={a}>{ANS_LABEL[a]}</option>)}</select></label>
+        <label className="field">Apakah kontrol dijalankan sesuai rancangan pada periode ini?
+          <select value={oper} onChange={e => setOper(e.target.value as Ans)}>{(["YES", "PARTIAL", "NO"] as Ans[]).map(a => <option key={a} value={a}>{ANS_LABEL[a]}</option>)}</select></label>
+        <label className="field">Keterangan{needNote ? " (wajib)" : ""}<textarea value={saNote} onChange={e => setSaNote(e.target.value)} placeholder="Jelaskan kondisi kontrol" /></label>
+        <div className="row" style={{ gap: 6 }}>
+          <button className="btn primary sm" disabled={busy || (needNote && !saNote.trim())}
+            onClick={() => run(async () => {
+              await api(`/compliance/owner/controls/${c.id}/self-assessment`, { body: { design_answer: design, operating_answer: oper, comment: saNote.trim() || null } });
+              setSa(false); setSaNote("");
+            }, "Self-assessment tersimpan dan dapat dilihat Pejabat Kepatuhan.")}>Kirim</button>
+          <button className="btn ghost sm" onClick={() => setSa(false)}>Batal</button>
+        </div>
+      </div>}
+    </div>
 
     {askEvidence && <div className="form" style={{ marginTop: 14 }}>
       <div className="dropzone">

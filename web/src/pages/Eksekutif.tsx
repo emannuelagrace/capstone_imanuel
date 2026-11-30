@@ -10,13 +10,14 @@ type Posture = {
   new_regulations: { document_id: string; canonical_number: string; title_id: string; issuer: string; version_number: number; effective_date: string }[];
   severity: Record<string, number>;
   coverage: { gaps: number; partial: number; controls_without_owner: number; excluded_ai_draft: number };
+    critical_findings: { finding_id: string; title: string; severity: string; state: string; owner: string | null;
+    target_closure_date: string | null; overdue: boolean; canonical_number: string; number_label: string; provision_version_id: string }[];
   material_gaps: { obligation_id: string; summary: string; owner: string | null; canonical_number: string; number_label: string; provision_version_id: string; age_days: number }[];
   deadlines: { action_id: string; finding_id: string; description: string; due_date: string; state: string; owner: string | null; severity: string; overdue: boolean }[];
   overdue_actions: number;
   changes: { pending_review: number; over_sla: number; sla_days: number };
 };
-type Trend = { months: { month: string; findings_opened: number; assessments_signed: number; assessments_effective: number }[]; note: string };
-
+type Trend = { months: { month: string; findings_opened: number; assessments_signed: number; assessments_effective: number; effective_percent: number }[]; note: string };
 const tone = (p: number) => (p >= 80 ? "ok" : p >= 50 ? "mid" : "low");
 
 function Kpi({ label, value, unit, note, tone: t, onClick }: { label: string; value: number | string; unit?: string; note: string; tone?: string; onClick?: () => void }) {
@@ -67,13 +68,28 @@ export function Postur({ ctx }: { ctx: Ctx }) {
         note={last ? `terakhir: ${last.title}` : "belum ada laporan terbit"} onClick={goReport} />
     </div>
 
+    <section className="panel">
+      <header><div><h2>Temuan kritis & tinggi yang masih terbuka</h2>
+        <p>Klik pasal untuk melihat teks sumber.</p></div></header>
+      {p.critical_findings.length ? <div className="tablewrap"><table className="data">
+        <thead><tr><th>Temuan</th><th>Tingkat</th><th>Pasal sumber</th><th>Pemilik</th><th>Target tutup</th></tr></thead>
+        <tbody>{p.critical_findings.map(f => <tr key={f.finding_id}>
+          <td>{f.title}</td>
+          <td><Sev s={f.severity} /></td>
+          <td><button type="button" className="cite" onClick={() => ctx.openCite(f.provision_version_id)}>{f.canonical_number} {f.number_label}</button></td>
+          <td>{f.owner || <span className="badge red">Belum ada pemilik</span>}</td>
+          <td style={f.overdue ? { color: "var(--red)", fontWeight: 600 } : undefined}>{f.target_closure_date ? fmtDate(f.target_closure_date) : "—"}{f.overdue ? " (terlambat)" : ""}</td>
+        </tr>)}</tbody></table></div>
+        : <Empty>Tidak ada temuan kritis atau tinggi yang terbuka.</Empty>}
+    </section>
+
     {/* Gap material + sebaran tingkat keparahan */}
     <div className="cols">
       <section className="panel">
         <header><div><h2>Gap material</h2>
           <p>{p.coverage.gaps} kewajiban aktif belum punya kontrol{p.coverage.partial ? ` · ${p.coverage.partial} baru tercakup sebagian` : ""}. Klik pasal untuk melihat teks sumber.</p></div></header>
         {p.material_gaps.length ? <div className="tablewrap"><table className="data">
-          <thead><tr><th>Kewajiban</th><th>Pasal sumber</th><th>Pemilik</th><th>Umur</th></tr></thead>
+          <thead><tr><th>Kewajiban</th><th>Pasal sumber</th><th>Pemilik</th><th>update</th></tr></thead>
           <tbody>{p.material_gaps.map(g => <tr key={g.obligation_id}>
             <td>{g.summary}</td>
             <td><button type="button" className="cite" onClick={() => ctx.openCite(g.provision_version_id)}>{g.canonical_number} {g.number_label}</button></td>
@@ -107,7 +123,10 @@ export function Postur({ ctx }: { ctx: Ctx }) {
       <header><div><h2>Tren 6 bulan terakhir</h2>
         <p><span style={{ color: "var(--red)" }}>■</span> temuan baru · <span style={{ color: "var(--green)" }}>■</span> asesmen sign-off efektif</p></div></header>
       {t ? (t.months.some(m => m.findings_opened || m.assessments_signed)
-        ? <><TrendChart t={t} /><p className="small muted" style={{ marginBottom: 0 }}>{t.note}</p></>
+        ? <><TrendChart t={t} />
+          <p className="small" style={{ margin: "8px 0 0" }}><b>Kontrol efektif per akhir bulan:</b>{" "}
+            {t.months.map(m => `${m.month.slice(5)}/${m.month.slice(2, 4)} ${m.effective_percent}%`).join(" · ")}</p>
+          <p className="small muted" style={{ marginBottom: 0 }}>{t.note}</p></>
         : <Empty>Belum ada aktivitas temuan atau asesmen pada 6 bulan terakhir.</Empty>)
         : <p className="muted small">Memuat tren…</p>}
     </section>

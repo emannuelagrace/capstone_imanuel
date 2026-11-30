@@ -11,21 +11,23 @@ from pydantic import BaseModel
 from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
+from app.compliance.models import Control, ControlSelfAssessment, Evidence, Finding, RemediationAction
 from app.compliance.common import get_or_404, iso, require_text, today, user_names
 from app.compliance.findings import TERMINAL, _set_state, finding_dto, validate_due_date
-from app.compliance.models import Control, Evidence, Finding, RemediationAction
-from app.platform.governance import audit
 from app.platform.models import AppUser
 from app.platform.permissions import require
 from app.shared import vocabularies as V
 from app.shared.database import get_db
 from app.shared.errors import AppError
 from app.shared.schemas import ResponseWrapper
+from app.platform.governance import audit
 
 router = APIRouter(prefix="/api/v1/compliance/owner", tags=["owner"])
 R = V.AppRole
 MINE = require("control_library", "R", only=[R.BUSINESS_CONTROL_OWNER])
 PLAN = require("remediation", "U", only=[R.BUSINESS_CONTROL_OWNER])
+SELF_ASSESS = require("self_assessment", "C", only=[R.BUSINESS_CONTROL_OWNER])
+ANSWERS = {"YES", "PARTIAL", "NO"}
 
 DUE_SOON_DAYS = 7
 
@@ -35,6 +37,10 @@ class PlanIn(BaseModel):
     due_date: date
     expected_outcome: Optional[str] = None
 
+class SelfAssessIn(BaseModel):
+    design_answer: str       # YES | PARTIAL | NO
+    operating_answer: str    # YES | PARTIAL | NO
+    comment: Optional[str] = None
 
 def _evidence_status(by_state: dict, signed_result: Optional[str]) -> str:
     if signed_result == "EFFECTIVE" and by_state.get("ACCEPTED"):
@@ -73,14 +79,32 @@ def workspace(db: Session = Depends(get_db), user: AppUser = Depends(MINE)):
                            "uploaded_at": iso(e.uploaded_at), "review_rationale": e.review_rationale}
                           for e in db.scalars(select(Evidence).where(Evidence.control_id == c.id)
                                               .order_by(Evidence.uploaded_at.desc()).limit(5))]
+        sa = db.scalars(select(ControlSelfAssessment).where(ControlSelfAssessment.control_id == c.id)
+                        .order_by(ControlSelfAssessment.submitted_at.desc()).limit(1)).first()
         controls.append({
+            
             "id": str(c.id), "title": c.title, "source_changed": c.source_changed, "obligations": obligations,
+            "self_assessment": ({"design_answer": sa.design_answer, "operating_answer": sa.operating_answer,
+                                 "comment": sa.comment, "submitted_at": iso(sa.submitted_at)} if sa else None),
             "evidence": {"total": sum(by_state.values()), "accepted": by_state.get("ACCEPTED", 0),
                          "pending": by_state.get("SUBMITTED", 0), "rejected": by_state.get("REJECTED", 0)},
             "evidence_items": evidence_items,
             "status": _evidence_status(by_state, signed.operating_result if signed else None),
             "signed_off_at": signed.signed_off_at if signed else None,
         })
+        
+        # Kewajiban yang DITETAPKAN kepada pemilik, termasuk yang belum dipetakan ke kontrol
+    owned_obligations = [dict(r._mapping) for r in db.execute(text("""
+        SELECT o.id::text AS obligation_id, o.plain_language_summary AS summary, o.state, o.deadline_expression AS deadline,
+               pv.id::text AS provision_version_id, p.number_label, d.canonical_number, dv.version_number,
+               EXISTS (SELECT 1 FROM compliance.obligation_control_map m WHERE m.obligation_id = o.id) AS has_control
+        FROM compliance.obligation o
+        JOIN corpus.provision_version pv ON pv.id = o.primary_citation_id
+        JOIN corpus.provision p ON p.id = pv.provision_id
+        JOIN corpus.document_version dv ON dv.id = pv.document_version_id
+        JOIN corpus.document d ON d.id = dv.document_id
+        WHERE o.owner_id = :u AND o.state IN ('ACTIVE','REVIEW_REQUIRED')
+        ORDER BY d.canonical_number, p.number_label"""), {"u": user.id}).all()]
 
     names = user_names(db)
     own_actions = select(RemediationAction.finding_id).where(RemediationAction.owner_id == user.id)
@@ -108,9 +132,12 @@ def workspace(db: Session = Depends(get_db), user: AppUser = Depends(MINE)):
         "needs_plan": sum(1 for f in findings if f["needs_plan"]),
         "overdue_actions": sum(1 for a in mine if a["overdue"]),
         "due_soon_actions": sum(1 for a in mine if not a["overdue"] and date.fromisoformat(a["due_date"]) <= soon_limit),
-        "due_soon_days": DUE_SOON_DAYS,
+                "due_soon_days": DUE_SOON_DAYS,
+        "obligations": len(owned_obligations),
+        "obligations_without_control": sum(1 for o in owned_obligations if not o["has_control"]),
     }
-    return ResponseWrapper(data={"summary": summary, "controls": controls, "findings": findings})
+    return ResponseWrapper(data={"summary": summary, "controls": controls, "findings": findings,
+                                 "owned_obligations": owned_obligations})
 
 
 @router.post("/findings/{fid}/plan", response_model=ResponseWrapper[dict])
@@ -132,3 +159,23 @@ def save_plan(fid: str, body: PlanIn, db: Session = Depends(get_db), user: AppUs
         _set_state(db, f, V.FindingState.ACTION_PLANNED.value, user, "FINDING_ACTION_PLANNED")
     db.commit()
     return ResponseWrapper(data={"id": str(a.id), "finding_state": f.state})
+
+@router.post("/controls/{cid}/self-assessment", response_model=ResponseWrapper[dict])
+def submit_self_assessment(cid: str, body: SelfAssessIn, db: Session = Depends(get_db),
+                           user: AppUser = Depends(SELF_ASSESS)):
+    c = get_or_404(db, Control, cid)
+    if str(c.owner_id) != str(user.id):
+        raise AppError(403, "OUT_OF_SCOPE", "Kontrol ini bukan milik Anda")
+    if body.design_answer not in ANSWERS or body.operating_answer not in ANSWERS:
+        raise AppError(422, "VALIDATION_ERROR", "Jawaban harus YES, PARTIAL, atau NO")
+    comment = (body.comment or "").strip() or None
+    if comment is None and (body.design_answer != "YES" or body.operating_answer != "YES"):
+        raise AppError(422, "VALIDATION_ERROR", "Jawaban selain YES wajib disertai keterangan")
+    sa = ControlSelfAssessment(control_id=c.id, design_answer=body.design_answer,
+                               operating_answer=body.operating_answer, comment=comment, submitted_by=user.id)
+    db.add(sa)
+    db.flush()
+    audit(db, user.id, "SELF_ASSESSMENT_SUBMITTED", "control_self_assessment", sa.id,
+          after={"control_id": str(c.id), "design": body.design_answer, "operating": body.operating_answer})
+    db.commit()
+    return ResponseWrapper(data={"id": str(sa.id)})

@@ -170,6 +170,17 @@ class Assessment(Base):
     signed_off_at = Column(DateTime(timezone=True))
     return_reason = Column(String)
 
+class ControlSelfAssessment(Base):
+    """Pernyataan self-assessment Pemilik Kontrol (masukan bagi Pejabat Kepatuhan, bukan kesimpulan asesmen)."""
+    __tablename__ = "control_self_assessment"
+    __table_args__ = S
+    id = Column(U(), primary_key=True, default=uuid.uuid4)
+    control_id = Column(U(), ForeignKey("compliance.control.id", ondelete="RESTRICT"), nullable=False)
+    design_answer = Column(String, nullable=False)      # YES | PARTIAL | NO
+    operating_answer = Column(String, nullable=False)   # YES | PARTIAL | NO
+    comment = Column(Text)
+    submitted_by = Column(U(), ForeignKey("platform.app_user.id"), nullable=False)
+    submitted_at = Column(DateTime(timezone=True), default=_now)
 
 class Finding(Base):
     __tablename__ = "finding"

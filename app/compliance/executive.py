@@ -81,8 +81,25 @@ def posture(db: Session = Depends(get_db), user: AppUser = Depends(EXEC_READ)):
         LEFT JOIN platform.app_user u ON u.id = o.owner_id
         WHERE o.id = ANY(CAST(:ids AS uuid[])) ORDER BY o.created_at LIMIT 10"""), {"ids": gap_ids}).all()]
 
+    critical_findings = [dict(r._mapping) for r in db.execute(text("""
+        SELECT f.id::text AS finding_id, COALESCE(f.title, left(f.description, 120)) AS title, f.severity, f.state,
+               u.username AS owner, f.target_closure_date::text AS target_closure_date,
+               (f.target_closure_date IS NOT NULL AND f.target_closure_date < current_date) AS overdue,
+               d.canonical_number, p.number_label, pv.id::text AS provision_version_id
+        FROM compliance.finding f
+        JOIN compliance.obligation o ON o.id = f.obligation_id
+        JOIN corpus.provision_version pv ON pv.id = o.primary_citation_id
+        JOIN corpus.provision p ON p.id = pv.provision_id
+        JOIN corpus.document_version dv ON dv.id = pv.document_version_id
+        JOIN corpus.document d ON d.id = dv.document_id
+        LEFT JOIN platform.app_user u ON u.id = f.owner_id
+        WHERE f.state = ANY(:open) AND f.severity IN ('CRITICAL','HIGH')
+        ORDER BY CASE f.severity WHEN 'CRITICAL' THEN 0 ELSE 1 END, f.target_closure_date NULLS LAST, f.created_at
+        LIMIT 8"""), {"open": list(OPEN_FINDING_STATES)}).all()]
+
     return ResponseWrapper(data={
         "as_at": m["as_at"],
+        "critical_findings": critical_findings,
         "kpis": {
             "active_obligations": m["active_obligations"], "regulations_in_force": int(regs_in_force),
             "effective_percent": m["compliance_score_percent"], "effective_count": m["with_effective_control"],
@@ -107,14 +124,21 @@ def posture(db: Session = Depends(get_db), user: AppUser = Depends(EXEC_READ)):
 
 @router.get("/trend", response_model=ResponseWrapper[dict])
 def trend(months: int = 6, db: Session = Depends(get_db), user: AppUser = Depends(EXEC_READ)):
-    """Tren bulanan dari data transaksi (bukan snapshot skor historis): temuan baru, asesmen sign-off, dan
-    asesmen sign-off berhasil EFFECTIVE. Cukup untuk 'tren' pada MVP tanpa tabel snapshot baru."""
+    """Tren bulanan dari data transaksi: temuan baru, asesmen sign-off, asesmen sign-off EFFECTIVE, dan
+    persentase kewajiban aktif yang kontrolnya EFFECTIVE per akhir bulan (tanpa tabel snapshot baru)."""
     n = max(2, min(int(months), 24))
     rows = db.execute(text("""
         WITH mm AS (
           SELECT generate_series(date_trunc('month', current_date) - make_interval(months => :n - 1),
                                  date_trunc('month', current_date), interval '1 month')::date AS m)
         SELECT to_char(mm.m, 'YYYY-MM') AS month,
+               (SELECT count(DISTINCT o.id) FROM compliance.obligation o
+                  JOIN compliance.obligation_control_map ocm ON ocm.obligation_id = o.id
+                 WHERE o.state = 'ACTIVE' AND (SELECT a.operating_result FROM compliance.assessment a
+                        WHERE a.control_id = ocm.control_id AND a.state = 'SIGNED_OFF'
+                          AND a.signed_off_at < mm.m + interval '1 month'
+                        ORDER BY a.signed_off_at DESC LIMIT 1) = 'EFFECTIVE') AS effective_obligations,
+               (SELECT count(*) FROM compliance.obligation o WHERE o.state = 'ACTIVE') AS active_obligations,
                (SELECT count(*) FROM compliance.finding f
                  WHERE date_trunc('month', f.created_at)::date = mm.m) AS findings_opened,
                (SELECT count(*) FROM compliance.assessment a
@@ -123,5 +147,9 @@ def trend(months: int = 6, db: Session = Depends(get_db), user: AppUser = Depend
                  WHERE a.state = 'SIGNED_OFF' AND a.operating_result = 'EFFECTIVE'
                    AND date_trunc('month', a.signed_off_at)::date = mm.m) AS assessments_effective
         FROM mm ORDER BY mm.m"""), {"n": n}).all()
-    return ResponseWrapper(data={"months": [dict(r._mapping) for r in rows],
-                                 "note": "Tren aktivitas bulanan; bukan skor kepatuhan historis."})
+    series = [dict(r._mapping) for r in rows]
+    for r in series:
+        r["effective_percent"] = _pct(r["effective_obligations"], r["active_obligations"])
+    return ResponseWrapper(data={
+        "months": series,
+        "note": "Persentase dihitung ulang dari asesmen sign-off per akhir bulan terhadap set kewajiban aktif saat ini."})
