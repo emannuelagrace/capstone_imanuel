@@ -1,20 +1,28 @@
-/* RCIP — tampilan portal regulasi. Struktur terinspirasi portal informasi hukum; identitas visual sendiri. */
 :root {
-  --ink: #14213d;
-  --ink-2: #3d4a63;
-  --muted: #667085;
-  --line: #dde2ea;
-  --surface: #f4f6f8;
-  --paper: #ffffff;
-  --teal: #0e5a54;
-  --teal-2: #0b4843;
-  --teal-soft: #e5f1ef;
-  --seal: #b8932f;
-  --seal-soft: #f8f1dc;
+  /* Palet Warna Resmi V-TEKI */
+  --ink: #0b1b36;          /* Deep Navy V-TEKI */
+  --ink-2: #1e355e;        /* Medium Navy */
+  --muted: #5c6b82;        /* Slate Muted */
+  --line: #dbe2ec;         /* Border halus */
+  --surface: #f3f6fa;      /* Background halaman */
+  --paper: #ffffff;        /* Background card/panel */
+
+  /* Aksen Utama V-TEKI (Cyan-Teal) */
+  --teal: #0b7fab;         /* Primary Action / Brand Accent */
+  --teal-2: #086387;       /* Hover state */
+  --teal-soft: #e6f4fa;    /* Soft highlight */
+  --cyan-brand: #2bb3e0;   /* Cyan khas tagline logo V-TEKI */
+
+  /* Aksen Sekunder (Gold / Amber) */
+  --seal: #b87a19;
+  --seal-soft: #fdf5e6;
+
+  /* Status Semantik */
   --red: #b42318; --red-soft: #fdecea;
   --amber: #b54708; --amber-soft: #fef3e2;
   --green: #067647; --green-soft: #e7f6ee;
   --blue: #1d4ed8; --blue-soft: #e8efff;
+
   --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
   --sans: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-family: var(--sans);
@@ -23,6 +31,7 @@
   font-size: 15px;
   line-height: 1.5;
 }
+* { box-sizing: border-box; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--surface); }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -39,9 +48,20 @@ h1, h2, h3, h4 { font-family: var(--serif); font-weight: 600; letter-spacing: -0
 .utility button { background: none; border: 0; color: #fff; text-decoration: underline; padding: 0; font-size: 12.5px; }
 .mainbar { background: var(--paper); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
 .mainbar .wrap { display: flex; align-items: center; gap: 28px; min-height: 64px; }
-.wordmark { display: flex; align-items: baseline; gap: 8px; background: none; border: 0; padding: 0; }
-.wordmark strong { font-family: var(--serif); font-size: 26px; color: var(--teal); letter-spacing: -0.02em; }
-.wordmark span { font-size: 12px; color: var(--muted); max-width: 150px; line-height: 1.2; text-align: left; }
+.wordmark { display: flex; align-items: center; gap: 12px; background: none; border: 0; padding: 0; text-align: left; }
+.wordmark img {
+  height: 40px;
+  width: auto;
+  min-width: 85px;
+  object-fit: contain;
+  background: var(--ink);
+  padding: 5px 10px;
+  border-radius: 7px;
+}
+.wordmark .brand-divider { width: 1px; height: 28px; background: var(--line); }
+.wordmark div { display: flex; flex-direction: column; }
+.wordmark strong { font-family: var(--serif); font-size: 20px; line-height: 1.1; color: var(--ink); letter-spacing: -0.02em; }
+.wordmark span { font-size: 11.5px; color: var(--teal); font-weight: 600; line-height: 1.2; }
 .menu { display: flex; gap: 2px; flex-wrap: wrap; }
 .menu-group { position: relative; }
 .menu-group > button { background: none; border: 0; padding: 10px 12px; font-weight: 600; color: var(--ink-2); border-radius: 6px; }
@@ -214,6 +234,9 @@ table.data tr.selected td { background: var(--teal-soft); }
 .login-shell { min-height: 100vh; display: grid; grid-template-columns: 1.1fr 1fr; }
 .login-art { background: var(--ink); color: #dfe5ef; padding: 56px; display: flex; flex-direction: column; justify-content: space-between; }
 .login-art h1 { font-size: 40px; color: #fff; max-width: 15ch; line-height: 1.12; }
+.login-brand { display: flex; align-items: center; gap: 16px; }
+.login-brand img { height: 44px; width: auto; object-fit: contain; }
+.login-divider { width: 1px; height: 32px; background: rgba(255, 255, 255, 0.25); }
 /* teks pasal di Korpus: rata kanan-kiri; hyphens + lang="id" mencegah celah lebar antarkata */
 .verbatim.justify { text-align: justify; hyphens: auto; }
 /* pengelompokan BAB → Pasal di Korpus */
@@ -236,6 +259,8 @@ footer.site { background: var(--ink); color: #b9c2d3; margin-top: 30px; font-siz
 footer.site .wrap { padding: 24px; text-align: center; }
 footer.site b { color: #fff; font-family: var(--serif); font-size: 18px; }
 footer.site p { margin: 6px auto 0; /* auto = paragraf ikut di tengah */ line-height: 1.6; max-width: 90ch; }
+.footer-brand { display: inline-flex; align-items: center; justify-content: center; gap: 12px; }
+.footer-brand img { height: 32px; width: auto; object-fit: contain; }
 
 ins { background: #d9f2e3; text-decoration: none; padding: 0 2px; }
 del { background: #fbdcd8; padding: 0 2px; }

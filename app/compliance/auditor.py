@@ -277,3 +277,55 @@ def reports_for_audit(db: Session = Depends(get_db), _: AppUser = Depends(REPORT
                                  for r in db.scalars(select(ComplianceReport)
                                                      .where(ComplianceReport.state.in_(("ISSUED", "SUPERSEDED", "WITHDRAWN")))
                                                      .order_by(ComplianceReport.created_at.desc()))])
+    
+@router.get("/ai-logs", response_model=ResponseWrapper[list])
+def audit_ai_logs(only_flagged: bool = False, limit: int = 100, db: Session = Depends(get_db), _: AppUser = Depends(AUD)):
+    """Inspeksi log panggilan AI, validasi skema, grounding sitasi, dan tinjauan manusia (PDF hal. 18 & 21)."""
+    where = ["TRUE"]
+    if only_flagged:
+        where.append("(NOT l.schema_valid OR NOT l.grounding_passed OR cr.id IS NOT NULL)")
+    rows = db.execute(text(f"""
+        SELECT l.id::text AS id, l.template_name, l.template_version, l.model_id,
+               l.schema_valid, l.grounding_passed, l.confidence, l.presented_state,
+               l.created_at::text AS created_at, u.username AS triggered_by,
+               l.prompt_rendered, l.raw_response,
+               cr.state AS review_state, cr.verdict AS review_verdict,
+               cr.corrected_text, rv.username AS reviewed_by, cr.reviewed_at::text AS reviewed_at
+        FROM platform.ai_call_log l
+        LEFT JOIN platform.app_user u ON u.id = l.user_id
+        LEFT JOIN platform.copilot_review cr ON cr.interaction_id = l.id
+        LEFT JOIN platform.app_user rv ON rv.id = cr.reviewer_id
+        WHERE {' AND '.join(where)}
+        ORDER BY l.created_at DESC LIMIT :lim
+    """), {"lim": max(1, min(limit, 300))}).all()
+    return ResponseWrapper(data=[dict(r._mapping) for r in rows])
+
+
+@router.get("/governance-logs", response_model=ResponseWrapper[dict])
+def governance_logs(limit: int = 100, db: Session = Depends(get_db), _: AppUser = Depends(AUD)):
+    """Riwayat persetujuan maker-checker & log aktivitas/akses dokumen terkini (PDF hal. 24)."""
+    lim = max(1, min(limit, 300))
+    approvals = db.execute(text("""
+        SELECT a.id::text AS id, a.object_type, a.object_id::text AS object_id, a.control_point,
+               a.outcome, a.reason, a.decided_at::text AS decided_at,
+               mk.username AS maker, ed.username AS last_editor, ck.username AS checker
+        FROM platform.approval a
+        LEFT JOIN platform.app_user mk ON mk.id = a.maker_id
+        LEFT JOIN platform.app_user ed ON ed.id = a.last_editor_id
+        LEFT JOIN platform.app_user ck ON ck.id = a.checker_id
+        ORDER BY a.decided_at DESC LIMIT :lim
+    """), {"lim": lim}).all()
+
+    events = db.execute(text("""
+        SELECT ae.id, ae.actor_type, u.username AS actor, ae.action, ae.object_type,
+               ae.object_id::text AS object_id, ae.occurred_at::text AS occurred_at
+        FROM platform.audit_event ae
+        LEFT JOIN platform.app_user u ON u.id = ae.actor_id
+        ORDER BY ae.occurred_at DESC LIMIT :lim
+    """), {"lim": lim}).all()
+
+    return ResponseWrapper(data={
+        "approvals": [dict(r._mapping) for r in approvals],
+        "events": [dict(r._mapping) for r in events],
+    })
+

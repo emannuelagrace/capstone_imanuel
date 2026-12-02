@@ -117,8 +117,9 @@ const ROLE_ROUTES: Partial<Record<Role, string[]>> = {
   BUSINESS_CONTROL_OWNER: ["kontrol-saya", "temuan", "cari", "peraturan", "copilot"],
 };
 /** Halaman awal setelah login. */
-export const homeRoute = (role: Role): string => (role === "BUSINESS_CONTROL_OWNER" ? "kontrol-saya" : "beranda");
-
+export const homeRoute = (role: Role): string =>
+  role === "BUSINESS_CONTROL_OWNER" ? "kontrol-saya" :
+  role === "INTERNAL_AUDITOR" ? "auditor" : "beranda";
 export const canSeePage = (role: Role, page: string): boolean => {
   if (ONLY_ROLE[page] && !ONLY_ROLE[page].includes(role)) return false;
   const allowed = ROLE_ROUTES[role];
