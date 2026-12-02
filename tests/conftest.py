@@ -88,6 +88,11 @@ def login(client, username):
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['data']['access_token']}"}
 
+@pytest.fixture(scope="session")
+def tokens(client):
+    names = ["analyst", "officer", "owner", "legal", "manager", "auditor", "executive", "admin"]
+    return {n: login(client, n)["Authorization"].split(" ", 1)[1] for n in names}
+
 
 P = "/api/v1"
 # URL asal wajib untuk setiap unggahan (FR-RKM-002); berada di bawah situs sumber OJK

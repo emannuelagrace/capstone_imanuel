@@ -485,3 +485,19 @@ def remove_label(lid: str, body: ReasonIn, db: Session = Depends(get_db), user: 
     audit(db, user.id, "LABEL_REMOVED", "taxonomy_label", lbl.id, after={"reason": lbl.reason})
     db.commit()
     return ResponseWrapper(data={"id": str(lbl.id), "state": lbl.state})
+
+@router.get("/taxonomy/overview", response_model=ResponseWrapper[dict])
+def taxonomy_overview(state: Optional[str] = None, db: Session = Depends(get_db),
+                      _: AppUser = Depends(TAX_READ)):
+    """Vocabulary terkendali, aturan saran otomatis, dan daftar label lintas dokumen."""
+    q = (select(TaxonomyLabel, Document.canonical_number)
+         .join(Document, Document.id == TaxonomyLabel.document_id))
+    if state:
+        q = q.where(TaxonomyLabel.state == state)
+    rows = db.execute(q.order_by(TaxonomyLabel.dimension, TaxonomyLabel.value).limit(300)).all()
+    return ResponseWrapper(data={
+        "vocabulary": {k: sorted(v) for k, v in ALLOWED_LABELS.items()},
+        "rules": {"THEME": THEME_RULES, "POPULATION": POPULATION_RULES},
+        "labels": [{"id": str(lb.id), "document": num, "dimension": lb.dimension, "value": lb.value,
+                    "state": lb.state, "source": lb.source, "reason": lb.reason} for lb, num in rows],
+    })

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { Me, Role } from "./types";
-import { PasalText, ROLE_LABEL, canSeePage, fmtDate, homeRoute } from "./ui";
+import { PasalText, ROLE_LABEL, canSeePage, canSeePageAny, rolesOf, fmtDate, homeRoute } from "./ui";
 import { api, hasToken, setToken } from "./api";
 import { canDo } from "./permissions";
 import type { Ctx } from "./ui";
@@ -156,7 +156,7 @@ function Login({ onDone }: { onDone: (m: Me) => void }) {
   const [u, setU] = useState("officer"), [p, setP] = useState("demo1234"), [err, setErr] = useState("");
   const go = async (e: FormEvent) => {
     e.preventDefault();
-    try { const r = await api("/auth/login", { body: { username: u, password: p } }); setToken(r.access_token); const m = { username: r.username, role: r.role, user_id: r.user_id }; sessionStorage.setItem("rcip_me", JSON.stringify(m)); onDone(m); }
+        try { const r = await api("/auth/login", { body: { username: u, password: p } }); setToken(r.access_token); const m = { username: r.username, role: r.role, roles: r.roles, user_id: r.user_id }; sessionStorage.setItem("rcip_me", JSON.stringify(m)); onDone(m); }
     catch (e) { setErr((e as Error).message); }
   };
   return <div className="login-shell">

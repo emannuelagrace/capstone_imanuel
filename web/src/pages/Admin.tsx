@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { Role, User } from "../types";
 import type { Ctx } from "../ui";
 import { Empty, PageHead, ROLE_LABEL, can, fmtTime, useAction, useLoad } from "../ui";
+import { TaxonomyPanel } from "./AdminTaxonomy";
 
 const ROLES = Object.keys(ROLE_LABEL) as Role[];
 const emptyNew = { username: "", email: "", password: "", roles: ["REGULATORY_ANALYST"] as Role[], justification: "Pembuatan akun baru" };
@@ -58,6 +59,7 @@ export function Admin({ ctx }: { ctx: Ctx }) {
       {jobs ? <><p className="small">Outbox menunggu diproses: <b>{jobs.queue.outbox_pending}</b></p><button className="btn primary" disabled={busy} onClick={() => run(async () => { await api("/admin/jobs/outbox/run", { method: "POST", body: {} }); reloadJobs(); }, "Job outbox dimasukkan ke antrean worker.")}>Jalankan pemrosesan outbox</button>
         <div className="tablewrap" style={{ marginTop: 12 }}><table className="data"><thead><tr><th>Event</th><th>Status</th><th>Percobaan</th><th>Dibuat</th></tr></thead><tbody>{jobs.recent.map((j: any) => <tr key={j.id}><td>{j.event_type}</td><td>{j.status}</td><td>{j.attempts}</td><td>{fmtTime(j.occurred_at)}</td></tr>)}</tbody></table></div></> : <Empty>Data job belum tersedia.</Empty>}
     </section>}
+        {admin && <TaxonomyPanel ctx={ctx} />}
     {metrics && <section className="panel"><h2>Metrik layanan</h2><p className="small muted">Uptime {Math.round(metrics.uptime_seconds / 60)} menit</p>
       <ul className="list">{Object.entries(metrics.events).map(([k, v]) => <li key={k} className="between small"><span>{k}</span><b>{String(v)}</b></li>)}</ul>
       <h3 style={{ fontSize: 15, marginTop: 10 }}>Endpoint tersibuk</h3>

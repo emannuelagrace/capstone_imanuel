@@ -127,6 +127,8 @@ export const canSeePage = (role: Role, page: string): boolean => {
   if (allowed && !allowed.includes(page)) return false;
   return (PAGE_READ[page] || [["dashboard", "R"]]).some(([c, l]) => canDo(role, c, l));
 };
+export const rolesOf = (m: { role: Role; roles?: Role[] }): Role[] => (m.roles?.length ? m.roles : [m.role]);
+export const canSeePageAny = (roles: Role[], page: string): boolean => roles.some(r => canSeePage(r, page));
 
 export function ImpactIcon({ level }: { level: "high" | "medium" | "low" }) {
   const c = level === "high" ? "#b42318" : level === "medium" ? "#b54708" : "#667085";
