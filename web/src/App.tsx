@@ -83,7 +83,14 @@ export default function App() {
       <button onClick={logout}>Keluar</button>
     </div></div>
     <div className="mainbar"><div className="wrap">
-      <button className="wordmark" onClick={() => go(homeRoute(me.role))} aria-label="Beranda RCIP"><strong>RCIP</strong><span>Regulatory & Compliance Intelligence</span></button>
+      <button className="wordmark" onClick={() => go(homeRoute(me.role))} aria-label="Beranda RCIP">
+        <img src="/logo-teki-hd-trans.png" alt="Logo V-TEKI" />
+        <span className="brand-divider" aria-hidden="true" />
+        <div>
+          <strong>RCIP</strong>
+          <span>Regulatory &amp; Compliance Intelligence</span>
+        </div>
+      </button>
       <nav className="menu" aria-label="Menu utama">
         {MENU.map(g => ({ ...g, items: g.items.filter(i => canSeePage(me.role, i.route) && (!i.only || i.only.includes(me.role))) })).filter(g => g.items.length > 0).map(g => {
                     const active = g.items.some(i => i.route === (page === "peraturan" ? "katalog" : page));  // halaman detail ikut menandai Katalog
@@ -126,7 +133,11 @@ export default function App() {
     </main>
     {/* Footer ringkas: nama aplikasi + program, rata tengah (lihat footer.site di styles.css) */}
     <footer className="site"><div className="wrap">
-      <b>RCIP</b><p>Capstone V-TEKI × UKDW.</p>
+      <div className="footer-brand">
+        <img src="/logo-vteki-hd.png" alt="Logo V-TEKI" />
+        <b>RCIP</b>
+      </div>
+      <p>Capstone V-TEKI × UKDW — Regulatory &amp; Compliance Intelligence Platform.</p>
     </div></footer>
     {cite && <div className="modal" onClick={() => setCite(null)}><div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Teks pasal">
       <div className="crumbs">{cite.document.issuer} · {cite.document.title_id}</div>
@@ -150,7 +161,11 @@ function Login({ onDone }: { onDone: (m: Me) => void }) {
   };
   return <div className="login-shell">
     <section className="login-art">
-      <div><strong style={{ fontFamily: "var(--serif)", fontSize: 28, color: "#fff" }}>RCIP</strong></div>
+      <div className="login-brand">
+        <img src="/logo-vteki-hd.png" alt="Logo V-TEKI" />
+        <span className="login-divider" aria-hidden="true" />
+        <strong style={{ fontFamily: "var(--serif)", fontSize: 28, color: "#fff" }}>RCIP</strong>
+      </div>
       <div>
         <h1>Dari pasal regulasi sampai bukti pelaksanaannya.</h1>
         <div className="verbatim">“Bank wajib menyampaikan laporan insiden TI kepada Otoritas Jasa Keuangan paling lambat 12 (dua belas) jam setelah insiden TI diketahui.”</div>
