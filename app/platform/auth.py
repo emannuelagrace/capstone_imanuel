@@ -34,7 +34,7 @@ def verify_password(password: str, stored: str) -> bool:
 
 def create_token(user: AppUser) -> str:
     exp = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    return jwt.encode({"sub": str(user.id), "role": user.role, "exp": exp},
+    return jwt.encode({"sub": str(user.id), "role": user.role, "roles": (user.roles or [user.role]), "exp": exp},
                       settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
@@ -58,8 +58,9 @@ def require_roles(*roles):
     allowed = {str(r) for r in roles}
 
     def dep(user: AppUser = Depends(current_user)) -> AppUser:
-        if allowed and user.role not in allowed:
-            raise AppError(403, "FORBIDDEN", f"Peran {user.role} tidak diizinkan untuk aksi ini")
+        user_roles = set(user.roles or [user.role])
+        if allowed and not user_roles.intersection(allowed):
+            raise AppError(403, "FORBIDDEN", f"Peran {sorted(user_roles)} tidak diizinkan untuk aksi ini")
         return user
 
     return dep

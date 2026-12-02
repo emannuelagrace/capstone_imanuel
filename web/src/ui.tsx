@@ -87,7 +87,7 @@ const ACTION: Record<string, [string, string]> = {
   user_admin_read: ["user_admin", "R"], user_admin_write: ["user_admin", "C"], config_read: ["system_config", "R"],
   // [A7] registri sumber: daftarkan/ajukan = C (Analis, Admin); setujui, tangguhkan, pensiunkan = D (hanya Administrator,
   //      sama dengan penjagaan server yang mempersempit U ke Administrator)
-  source_write: ["source_registry", "C"], source_approve: ["source_registry", "D"],
+  source_write: ["source_registry", "C"], source_approve: ["source_registry", "A"],
   // [A7] putusan tinjauan jawaban copilot = Promosi keluaran copilot (Analis, Pejabat, Peninjau Hukum)
   copilot_review: ["copilot_promote", "C"],
 };

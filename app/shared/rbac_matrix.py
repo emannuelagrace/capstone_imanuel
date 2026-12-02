@@ -41,7 +41,7 @@ ROLE_ORDER: tuple[str, ...] = (RA, CO, BCO, LR, CM, IA, EX, SA)
 # kapabilitas → (RA, CO, BCO, LR, CM, IA, EX, SA)   — "" berarti tanda "—" pada tabel
 _RAW: dict[str, tuple[str, ...]] = {
     # ---------------- Halaman 1 ----------------
-    "source_registry":      ("CRU",  "R",     "",        "R",   "R",   "R", "",  "CRUD"),   # Registri Regulatory Source
+    "source_registry":      ("CRU",  "R",     "",        "R",   "RA",  "R", "",  "CRUD"),   # Registri Regulatory Source
     "ingestion":            ("CRUX", "R",     "",        "R",   "R",   "R", "",  "RX"),     # Ingestion dokumen (unggah/ambil URL)
     "document_version":     ("CR",   "R",     "",        "R",   "R",   "R", "R", "R"),      # Document Version (imutabel)
     "provision_correction": ("CRU",  "R",     "",        "R",   "R",   "R", "",  ""),       # Koreksi segmentasi Provision

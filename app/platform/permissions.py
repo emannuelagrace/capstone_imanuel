@@ -35,7 +35,10 @@ def require(capability: str, action: str, only: Optional[Iterable] = None):
     narrow = {str(r) for r in only} if only is not None else None
 
     def dep(user: AppUser = Depends(current_user)) -> AppUser:
-        if not M.allows(user.role, capability, action) or (narrow is not None and user.role not in narrow):
+        roles = list(user.roles or [user.role])
+        permitted = any(M.allows(role, capability, action) for role in roles)
+        narrowed = narrow is None or any(role in narrow and M.allows(role, capability, action) for role in roles)
+        if not permitted or not narrowed:
             raise _deny(user, capability, action)
         return user
 
@@ -48,7 +51,8 @@ def require_any(*pairs: tuple[str, str]):
         assert cap in M.MATRIX and act in M.VALID_LETTERS, (cap, act)
 
     def dep(user: AppUser = Depends(current_user)) -> AppUser:
-        if not any(M.allows(user.role, c, a) for c, a in pairs):
+        roles = list(user.roles or [user.role])
+        if not any(M.allows(role, c, a) for role in roles for c, a in pairs):
             raise _deny(user, pairs[0][0], pairs[0][1])
         return user
 
@@ -56,12 +60,13 @@ def require_any(*pairs: tuple[str, str]):
 
 
 def allows(user: AppUser, capability: str, action: str) -> bool:
-    return M.allows(user.role, capability, action)
+    return any(M.allows(role, capability, action) for role in (user.roles or [user.role]))
 
 
 def own_only(user: AppUser, capability: str, action: str = "R") -> bool:
     """True bila peran ini hanya boleh menyentuh objek miliknya sendiri untuk aksi tsb (lingkup '/own')."""
-    return M.scope_of(user.role, capability, action) == "own"
+    roles = [r for r in (user.roles or [user.role]) if M.allows(r, capability, action)]
+    return bool(roles) and all(M.scope_of(r, capability, action) == "own" for r in roles)
 
 
 def ensure_owner(user: AppUser, capability: str, action: str, owner_id, what: str = "objek ini") -> None:

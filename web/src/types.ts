@@ -1,7 +1,7 @@
 export type Role = "REGULATORY_ANALYST" | "COMPLIANCE_OFFICER" | "BUSINESS_CONTROL_OWNER" | "LEGAL_REVIEWER"
   | "COMPLIANCE_MANAGER" | "INTERNAL_AUDITOR" | "EXECUTIVE" | "SYSTEM_ADMINISTRATOR";
-export type Me = { username: string; role: Role; user_id: string };
-export type User = { id: string; username: string; role: Role };
+export type Me = { username: string; role: Role; roles?: Role[]; user_id: string };
+export type User = { id: string; username: string; role: Role; roles?: Role[] };
 export type Citation = { provision_version_id: string; canonical_number: string; number_label: string };
 export type Doc = { id: string; canonical_number: string; title_id: string; status: string; instrument_type: string; issuer?: string;
     year?: number | null; enacted_date?: string | null; promulgated_date?: string | null; gazette_ref?: string | null;

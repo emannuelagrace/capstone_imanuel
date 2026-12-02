@@ -9,14 +9,14 @@ import time
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from datetime import datetime, timezone
 
 from app.platform.auth import create_token, current_user, hash_password, verify_password
 from app.platform.governance import audit
-from app.platform.models import AppUser, AuditEvent, Config
+from app.platform.models import AppUser, AuditEvent, Config, Outbox
 from app.platform.permissions import require
 from app.shared import rbac_matrix as rbac
 from app.shared.database import get_db
@@ -57,14 +57,20 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
         raise AppError(401, "BAD_CREDENTIALS", "Username atau password salah")
     _failed.pop(key, None)
     count_event("login_success")
-    return ResponseWrapper(data={"access_token": create_token(user), "role": user.role,
+    roles = user.roles or [user.role]
+    return ResponseWrapper(data={"access_token": create_token(user), "role": user.role, "roles": roles,
                                  "username": user.username, "user_id": str(user.id)})
 
 
 @router.get("/auth/me", response_model=ResponseWrapper[dict])
 def me(user: AppUser = Depends(current_user)):
+    roles = user.roles or [user.role]
+    permissions = {}
+    for role in roles:
+        for cap, actions in rbac.for_role(role).items():
+            permissions.setdefault(cap, {}).update(actions)
     return ResponseWrapper(data={"id": str(user.id), "username": user.username, "role": user.role,
-                                 "permissions": rbac.for_role(user.role)})
+                                 "roles": roles, "permissions": permissions})
 
 
 @router.get("/users", response_model=ResponseWrapper[list])
@@ -80,25 +86,50 @@ class UserCreateIn(BaseModel):
     username: str
     email: str
     password: str
-    role: str
+    role: Optional[str] = None  # kompatibilitas klien lama
+    roles: Optional[list[str]] = None
+    justification: str = "Pembuatan akun baru"
 
 
 class UserUpdateIn(BaseModel):
     email: Optional[str] = None
     password: Optional[str] = None
     role: Optional[str] = None
+    roles: Optional[list[str]] = None
     is_active: Optional[bool] = None
+    justification: Optional[str] = None
 
 
 def _user_dto(u: AppUser) -> dict:
-    return {"id": str(u.id), "username": u.username, "email": u.email, "role": u.role, "is_active": bool(u.is_active),
-            "created_at": u.created_at.isoformat() if u.created_at else None}
+    roles = u.roles or [u.role]
+    return {"id": str(u.id), "username": u.username, "email": u.email, "role": u.role, "roles": roles,
+            "is_active": bool(u.is_active), "created_at": u.created_at.isoformat() if u.created_at else None}
 
 
 def _check_role(role: str) -> str:
     if role not in {r.value for r in AppRole}:
         raise AppError(422, "BAD_ROLE", f"Peran harus salah satu: {', '.join(sorted(r.value for r in AppRole))}")
     return role
+
+
+def _check_roles(roles: Optional[list[str]], fallback: Optional[str] = None) -> list[str]:
+    selected = roles if roles is not None else ([fallback] if fallback else [])
+    selected = list(dict.fromkeys(_check_role(r) for r in selected))
+    if not selected:
+        raise AppError(422, "ROLE_REQUIRED", "Pilih minimal satu peran")
+    admin = AppRole.SYSTEM_ADMINISTRATOR.value
+    auditor = AppRole.INTERNAL_AUDITOR.value
+    decision_roles = {AppRole.COMPLIANCE_OFFICER.value, AppRole.COMPLIANCE_MANAGER.value}
+    if admin in selected and decision_roles.intersection(selected):
+        raise AppError(409, "SOD_ROLE_CONFLICT", "Administrator Sistem tidak dapat digabungkan dengan peran pengambilan keputusan kepatuhan")
+    if auditor in selected:
+        write_roles = [r for r in selected if any(rbac.allows(r, cap, action)
+                       for cap in rbac.MATRIX for action in ("C", "U", "D", "A", "X"))]
+        if write_roles:
+            raise AppError(409, "SOD_ROLE_CONFLICT", "Auditor Internal tidak dapat digabungkan dengan peran yang memiliki kemampuan tulis")
+    # Role utama dipilih deterministik agar UI lama tetap mengenali akun administrator/auditor.
+    priority = {AppRole.SYSTEM_ADMINISTRATOR.value: 0, AppRole.INTERNAL_AUDITOR.value: 1}
+    return sorted(selected, key=lambda role: priority.get(role, 2))
 
 
 def _check_password(pw: str) -> str:
@@ -108,8 +139,22 @@ def _check_password(pw: str) -> str:
 
 
 def _active_admins(db: Session) -> int:
-    return len(db.scalars(select(AppUser.id).where(AppUser.role == AppRole.SYSTEM_ADMINISTRATOR.value,
-                                                   AppUser.is_active.is_(True))).all())
+    users = db.scalars(select(AppUser).where(AppUser.is_active.is_(True))).all()
+    return sum(AppRole.SYSTEM_ADMINISTRATOR.value in (u.roles or [u.role]) for u in users)
+
+
+def _orphaned_assignments(db: Session, uid) -> list[dict]:
+    """Objek yang kehilangan pemilik tetap tersimpan; ID dicatat agar dapat dialihkan secara administratif."""
+    from app.compliance.models import Obligation, Control, Finding, RemediationAction
+    found = []
+    for model, field, label in ((Obligation, Obligation.owner_id, "obligation"),
+                                (Control, Control.owner_id, "control"),
+                                (Finding, Finding.owner_id, "finding"),
+                                (RemediationAction, RemediationAction.owner_id, "remediation_action")):
+        for oid in db.scalars(select(model.id).where(field == uid)).all():
+            found.append({"object_type": label, "object_id": str(oid)})
+        db.query(model).filter(field == uid).update({"owner_id": None}, synchronize_session=False)
+    return found
 
 
 @router.get("/admin/users", response_model=ResponseWrapper[list])
@@ -122,13 +167,26 @@ def admin_create_user(body: UserCreateIn, db: Session = Depends(get_db), user: A
     username, email = body.username.strip(), body.email.strip().lower()
     if not username or not email:
         raise AppError(422, "REQUIRED", "Username dan email wajib diisi")
+    if not body.justification.strip():
+        raise AppError(422, "JUSTIFICATION_REQUIRED", "Justifikasi pembuatan akun wajib diisi")
     if db.scalar(select(AppUser.id).where((AppUser.username == username) | (AppUser.email == email))):
         raise AppError(409, "DUPLICATE", "Username atau email sudah dipakai")
+    try:
+        roles = _check_roles(body.roles, body.role)
+    except AppError as exc:
+        if exc.code == "SOD_ROLE_CONFLICT":
+            audit(db, user.id, "SOD_CONFLICT_DETECTED", "app_user", None,
+                  after={"username": username, "attempted_roles": body.roles or [body.role],
+                         "justification": body.justification.strip()})
+            db.commit()
+        raise
     u = AppUser(username=username, email=email, hashed_password=hash_password(_check_password(body.password)),
-                role=_check_role(body.role), is_active=True)
-    db.add(u)
-    db.flush()
-    audit(db, user.id, "USER_CREATED", "app_user", u.id, after={"username": username, "role": u.role})
+                role=roles[0], roles=roles, is_active=True)
+    db.add(u); db.flush()
+    audit(db, user.id, "USER_CREATED", "app_user", u.id, after={"username": username, "roles_after": roles,
+          "justification": body.justification.strip()})
+    audit(db, user.id, "ROLE_GRANTED", "app_user", u.id, after={"roles_after": roles,
+          "justification": body.justification.strip()})
     db.commit()
     return ResponseWrapper(data=_user_dto(u))
 
@@ -136,47 +194,89 @@ def admin_create_user(body: UserCreateIn, db: Session = Depends(get_db), user: A
 @router.patch("/admin/users/{uid}", response_model=ResponseWrapper[dict])
 def admin_update_user(uid: str, body: UserUpdateIn, db: Session = Depends(get_db),
                       user: AppUser = Depends(require("user_admin", "U"))):
+    try: u = db.get(AppUser, uuid.UUID(uid))
+    except ValueError: u = None
+    if u is None: raise AppError(404, "NOT_FOUND", "Pengguna tidak ditemukan")
+    old_roles = list(u.roles or [u.role])
     try:
-        u = db.get(AppUser, uuid.UUID(uid))
-    except ValueError:
-        u = None
-    if u is None:
-        raise AppError(404, "NOT_FOUND", "Pengguna tidak ditemukan")
-    before = {"role": u.role, "email": u.email, "is_active": bool(u.is_active)}
-    new_role = _check_role(body.role) if body.role is not None else u.role
+        new_roles = _check_roles(body.roles, body.role) if (body.roles is not None or body.role is not None) else old_roles
+    except AppError as exc:
+        if exc.code == "SOD_ROLE_CONFLICT":
+            audit(db, user.id, "SOD_CONFLICT_DETECTED", "app_user", u.id,
+                  before={"roles_before": old_roles},
+                  after={"attempted_roles": body.roles or [body.role], "justification": (body.justification or "").strip()})
+            db.commit()
+        raise
     new_active = body.is_active if body.is_active is not None else bool(u.is_active)
-    # pengaman kunci-keluar: admin tidak boleh mencabut perannya / menonaktifkan dirinya, dan harus selalu ada ≥1 admin aktif
-    if u.id == user.id and (new_role != u.role or not new_active):
+    roles_changed = set(new_roles) != set(old_roles)
+    active_changed = new_active != bool(u.is_active)
+    if (roles_changed or active_changed) and not (body.justification or "").strip():
+        raise AppError(422, "JUSTIFICATION_REQUIRED", "Perubahan peran/status akun wajib disertai justifikasi")
+    if u.id == user.id and (roles_changed or not new_active):
         raise AppError(409, "SELF_LOCKOUT", "Anda tidak dapat mengubah peran atau menonaktifkan akun Anda sendiri")
-    losing_admin = u.role == AppRole.SYSTEM_ADMINISTRATOR.value and u.is_active and (
-        new_role != u.role or not new_active)
+    losing_admin = AppRole.SYSTEM_ADMINISTRATOR.value in old_roles and (AppRole.SYSTEM_ADMINISTRATOR.value not in new_roles or not new_active) and u.is_active
     if losing_admin and _active_admins(db) <= 1:
         raise AppError(409, "LAST_ADMIN", "Harus tersisa minimal satu Administrator Sistem aktif")
+    before = {"roles": old_roles, "email": u.email, "is_active": bool(u.is_active)}
     changed = {}
-    if body.email is not None and body.email.strip().lower() != u.email:
+    if body.email is not None:
         email = body.email.strip().lower()
-        if db.scalar(select(AppUser.id).where(AppUser.email == email, AppUser.id != u.id)):
+        if email != u.email and db.scalar(select(AppUser.id).where(AppUser.email == email, AppUser.id != u.id)):
             raise AppError(409, "DUPLICATE", "Email sudah dipakai")
-        u.email, changed["email"] = email, email
-    if new_role != u.role:
-        u.role, changed["role"] = new_role, new_role
-    if new_active != bool(u.is_active):
-        u.is_active, changed["is_active"] = new_active, new_active
+        if email != u.email: u.email = email; changed["email"] = email
+    if roles_changed:
+        u.roles = new_roles; u.role = new_roles[0]
+        changed["roles_after"] = new_roles
+    orphaned = []
+    if active_changed:
+        u.is_active = new_active; changed["is_active"] = new_active
+        if not new_active: orphaned = _orphaned_assignments(db, u.id)
     if body.password:
-        u.hashed_password = hash_password(_check_password(body.password))
-        changed["password"] = "diatur ulang"          # nilai sandi tidak pernah dicatat
-    if not changed:
-        raise AppError(422, "NO_CHANGE", "Tidak ada perubahan")
+        u.hashed_password = hash_password(_check_password(body.password)); changed["password"] = "diatur ulang"
+    if not changed: raise AppError(422, "NO_CHANGE", "Tidak ada perubahan")
+    reason = (body.justification or "").strip()
+    if roles_changed:
+        audit(db, user.id, "ROLE_GRANTED", "app_user", u.id, before={"roles_before": old_roles},
+              after={"roles_after": new_roles, "justification": reason})
+        revoked = sorted(set(old_roles) - set(new_roles))
+        if revoked: audit(db, user.id, "ROLE_REVOKED", "app_user", u.id,
+                          before={"roles_before": old_roles}, after={"roles_revoked": revoked, "justification": reason})
     action = "USER_DEACTIVATED" if changed.get("is_active") is False else "USER_UPDATED"
-    audit(db, user.id, action, "app_user", u.id, before=before, after=changed)
+    audit(db, user.id, action, "app_user", u.id, before=before,
+          after={**changed, "justification": reason, "orphaned_object_ids": orphaned})
+    if orphaned:
+        audit(db, user.id, "USER_ASSIGNMENTS_ORPHANED", "app_user", u.id,
+              after={"orphaned_object_ids": orphaned, "justification": reason})
     db.commit()
-    return ResponseWrapper(data=_user_dto(u))
+    result = _user_dto(u); result["orphaned_object_ids"] = orphaned
+    return ResponseWrapper(data=result)
 
 
 @router.delete("/admin/users/{uid}", response_model=ResponseWrapper[dict])
-def admin_delete_user(uid: str, db: Session = Depends(get_db), user: AppUser = Depends(require("user_admin", "D"))):
-    """D (soft): menonaktifkan akun. Baris tetap ada agar audit_event/approval yang menunjuknya tetap sah."""
-    return admin_update_user(uid, UserUpdateIn(is_active=False), db, user)
+def admin_delete_user(uid: str, justification: str, db: Session = Depends(get_db), user: AppUser = Depends(require("user_admin", "D"))):
+    """D (soft): menonaktifkan akun, melepaskan assignment aktif, dan mempertahankan seluruh rekam historis."""
+    return admin_update_user(uid, UserUpdateIn(is_active=False, justification=justification), db, user)
+
+
+# ---------- Pemantauan dan eksekusi job sistem (FRD Administrator Sistem) ----------
+@router.get("/admin/jobs", response_model=ResponseWrapper[dict])
+def admin_jobs(db: Session = Depends(get_db), _: AppUser = Depends(require("system_config", "R"))):
+    pending = db.scalar(select(func.count()).select_from(Outbox).where(Outbox.delivered_at.is_(None))) or 0
+    rows = db.scalars(select(Outbox).order_by(Outbox.occurred_at.desc()).limit(50)).all()
+    return ResponseWrapper(data={"queue": {"outbox_pending": int(pending), "recent_count": len(rows)},
+        "recent": [{"id": str(row.id), "event_type": row.event_type, "attempts": row.attempts,
+                    "status": "DELIVERED" if row.delivered_at else ("PENDING" if row.attempts == 0 else "RETRYING"),
+                    "occurred_at": row.occurred_at.isoformat() if row.occurred_at else None,
+                    "delivered_at": row.delivered_at.isoformat() if row.delivered_at else None}
+                   for row in rows]})
+
+
+@router.post("/admin/jobs/outbox/run", response_model=ResponseWrapper[dict])
+def admin_run_outbox(user: AppUser = Depends(require("system_config", "X"))):
+    """Memicu worker terjadwal; tidak memproses job di dalam request HTTP."""
+    from app.worker import publish_outbox_events
+    task = publish_outbox_events.delay()
+    return ResponseWrapper(data={"task_id": task.id, "status": "QUEUED"})
 
 
 # ---------- Jejak audit: RA/CO = R/own, LR/CM/IA = R (semua), Administrator = R/system ----------
@@ -188,9 +288,11 @@ def _audit_query(db: Session, user: AppUser, limit: int, object_type: Optional[s
                  action: Optional[str], actor: Optional[str]):
     """FR-GOV-005 + matriks RBAC (baris 'Jejak audit'): IA/LR/CM membaca semua; Analis & Pejabat hanya event miliknya
     (R/own); Administrator hanya event sistem (R/system); Pemilik Kontrol & Eksekutif tidak punya akses."""
-    if not rbac.allows(user.role, "audit_trail", "R"):
-        raise AppError(403, "FORBIDDEN", f"Peran {user.role} tidak diizinkan membaca jejak audit")
-    scope = rbac.scope_of(user.role, "audit_trail", "R")
+    roles = user.roles or [user.role]
+    if not any(rbac.allows(role, "audit_trail", "R") for role in roles):
+        raise AppError(403, "FORBIDDEN", f"Peran {roles} tidak diizinkan membaca jejak audit")
+    scopes = {rbac.scope_of(role, "audit_trail", "R") for role in roles if rbac.allows(role, "audit_trail", "R")}
+    scope = None if None in scopes else ("system" if "system" in scopes else ("own" if scopes == {"own"} else None))
     stmt = select(AuditEvent).order_by(AuditEvent.id.desc())
     if scope == "own":
         stmt = stmt.where(AuditEvent.actor_id == user.id)

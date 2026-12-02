@@ -4,7 +4,7 @@ export const MATRIX: Record<string, Record<string, string>> = {
     "REGULATORY_ANALYST": "CRU",
     "COMPLIANCE_OFFICER": "R",
     "LEGAL_REVIEWER": "R",
-    "COMPLIANCE_MANAGER": "R",
+    "COMPLIANCE_MANAGER": "RA",
     "INTERNAL_AUDITOR": "R",
     "SYSTEM_ADMINISTRATOR": "CRUD"
   },

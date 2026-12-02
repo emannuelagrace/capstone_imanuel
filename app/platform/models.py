@@ -20,7 +20,8 @@ class AppUser(Base):
     username = Column(String, unique=True, nullable=False)
     email = Column(String, unique=True, nullable=False)
     hashed_password = Column(String, nullable=False)
-    role = Column(String, nullable=False)
+    role = Column(String, nullable=False)  # peran utama untuk kompatibilitas klien lama
+    roles = Column(JSONB, nullable=False, default=list, server_default="[]")  # FR-GOV-002: satu atau lebih peran
     # D (soft) pada matriks "Administrasi pengguna dan peran": akun dinonaktifkan, tidak pernah dihapus fisik,
     # supaya jejak audit & approval yang menunjuk user_id tetap utuh.
     is_active = Column(Boolean, nullable=False, default=True, server_default="true")

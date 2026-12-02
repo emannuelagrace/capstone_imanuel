@@ -1,12 +1,12 @@
 """FR-RKM-001 — registri sumber regulasi.
 
-Alur:  DRAFT → (Analis mengajukan) PENDING_USE_REVIEW → (Administrator Sistem, orang berbeda) ACTIVE
+Alur:  DRAFT → (Analis mengajukan) PENDING_USE_REVIEW → (Manajer Kepatuhan, orang berbeda) ACTIVE
        ACTIVE ⇄ SUSPENDED, ACTIVE/SUSPENDED → RETIRED. Penolakan mengembalikan ke DRAFT dengan alasan wajib.
 
 Hak akses mengikuti matriks RBAC (app/shared/rbac_matrix.py, baris "Registri Regulatory Source"):
     Analis CRU · Administrator CRUD · Pejabat/Peninjau Hukum/Manajer/Auditor R · Pemilik Bisnis & Eksekutif —
-Karena tabel tidak memberi huruf A kepada siapa pun, persetujuan sumber = aksi U oleh pengelola registri
-(Administrator Sistem), dan pemisahan tugas memastikan penyetuju ≠ pengaju.
+TRD §8.3 menetapkan POST /sources/{id}/approve untuk Manajer Kepatuhan; persetujuan tidak boleh dilakukan
+Administrator Sistem. Hak A diberikan pada kapabilitas registri khusus untuk alur persetujuan sumber.
 Dokumen hanya boleh didaftarkan & diunggah dari sumber ACTIVE (BR-RKM-001-4), dan URL asal setiap versi
 harus berada di bawah salah satu awalan URL yang diizinkan sumbernya."""
 from datetime import datetime, timezone
@@ -32,7 +32,8 @@ READER = require("source_registry", "R")                    # melihat daftar sum
 MAKER = require("source_registry", "C")                     # mendaftarkan & mengajukan sumber (Analis, Admin)
 # menyetujui/menolak & menangguhkan/mengaktifkan kembali: U pada registri, dipersempit ke Administrator
 # (Analis juga punya U, tetapi perannya sebagai pengaju; only= hanya mempersempit, tidak menambah hak)
-CHECKER = require("source_registry", "U", only=[AppRole.SYSTEM_ADMINISTRATOR])
+CHECKER = require("source_registry", "A", only=[AppRole.COMPLIANCE_MANAGER])
+STATUS_ADMIN = require("source_registry", "U", only=[AppRole.SYSTEM_ADMINISTRATOR])
 
 
 # ------------------------------------------------------------------------------------------------------
@@ -172,7 +173,8 @@ def submit_source(sid: str, db: Session = Depends(get_db), user: AppUser = Depen
     return ResponseWrapper(data={"id": str(src.id), "status": src.status})
 
 
-@router.post("/sources/{sid}/decision", response_model=ResponseWrapper[dict])
+@router.post("/sources/{sid}/approve", response_model=ResponseWrapper[dict])
+@router.post("/sources/{sid}/decision", response_model=ResponseWrapper[dict], include_in_schema=False)
 def decide_source(sid: str, body: Decision, db: Session = Depends(get_db), user: AppUser = Depends(CHECKER)):
     src = get_source(db, sid)
     if src.status != "PENDING_USE_REVIEW":
@@ -198,10 +200,10 @@ def decide_source(sid: str, body: Decision, db: Session = Depends(get_db), user:
 
 
 @router.post("/sources/{sid}/status", response_model=ResponseWrapper[dict])
-def change_status(sid: str, body: StatusChange, db: Session = Depends(get_db), user: AppUser = Depends(CHECKER)):
+def change_status(sid: str, body: StatusChange, db: Session = Depends(get_db), user: AppUser = Depends(STATUS_ADMIN)):
     """Tangguhkan / aktifkan kembali / pensiunkan. RETIRED memerlukan hak D (hapus lunak) pada registri."""
     from app.shared import rbac_matrix as M
-    if body.status == "RETIRED" and not M.allows(user.role, "source_registry", "D"):
+    if body.status == "RETIRED" and not any(M.allows(role, "source_registry", "D") for role in (user.roles or [user.role])):
         raise AppError(403, "FORBIDDEN", "Hanya pemegang hak hapus pada registri sumber yang dapat mempensiunkan sumber")
     src = get_source(db, sid)
     allowed = {("ACTIVE", "SUSPENDED"): "SOURCE_SUSPENDED", ("SUSPENDED", "ACTIVE"): "SOURCE_REACTIVATED",
