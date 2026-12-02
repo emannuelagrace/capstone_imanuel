@@ -11,17 +11,20 @@ const STEPS: [string, string][] = [["DRAFT", "Draf"], ["PENDING_USE_REVIEW", "Re
 // Isi awal formulir "Daftarkan sumber"
 const blank = { name: "", category: "OJK", issuer_name: "", base_url: "", allow: "", permitted_use_statement: "", citation_requirement_text: "" };
 
-/** FR-RKM-001 — Registri sumber regulasi (baris "Registri Regulatory Source" pada matriks RBAC).
- *  Analis mendaftarkan & mengajukan → Administrator Sistem (orang berbeda) menyetujui atau menolak dengan alasan →
- *  hanya sumber Aktif yang dapat menerima dokumen baru. Administrator juga menangguhkan atau mempensiunkan sumber. */
+/** FR-RKM-001 — Registri sumber regulasi.
+ *  Analis Regulasi dan Administrator Sistem dapat mendaftarkan sumber sesuai matriks RBAC.
+ *  Keputusan permitted-use hanya dilakukan Manajer Kepatuhan; Administrator mengelola status operasional sumber. */
 export function Sumber({ ctx }: { ctx: Ctx }) {
   const [rows, reload] = useLoad<Source[]>(() => api("/corpus/sources"), [], ctx.notify);
   const [f, setF] = useState(blank);
   // alasan per sumber (dipakai untuk tolak / tangguhkan / aktifkan kembali / pensiunkan)
   const [why, setWhy] = useState<Record<string, string>>({});
   const { run, busy } = useAction(ctx.notify, reload);
-  // maker = Analis (daftarkan & ajukan); checker = Administrator (setujui/tolak, tangguhkan, pensiunkan) — sesuai matriks RBAC
-  const maker = can(ctx.me.role, "source_write") && ctx.me.role !== "SYSTEM_ADMINISTRATOR", checker = can(ctx.me.role, "source_approve"), steward = checker;
+  // Admin dan Analis dapat mendaftarkan sumber; persetujuan permitted-use khusus Manajer Kepatuhan.
+  // Administrator mengelola status operasional sumber (suspend/activate/retire).
+  const maker = can(ctx.me.role, "source_write");
+  const checker = can(ctx.me.role, "source_approve");
+  const steward = ctx.me.role === "SYSTEM_ADMINISTRATOR";
   // sumber yang menunggu keputusan diletakkan paling atas agar Manajer langsung melihatnya
   const sorted = [...(rows || [])].sort((a, b) => Number(b.status === "PENDING_USE_REVIEW") - Number(a.status === "PENDING_USE_REVIEW"));
 
@@ -31,7 +34,7 @@ export function Sumber({ ctx }: { ctx: Ctx }) {
       url_allow_list: f.allow.split("\n").map(x => x.trim()).filter(Boolean), permitted_use_statement: f.permitted_use_statement || null,
       citation_requirement_text: f.citation_requirement_text || null, submit: true } });
     setF(blank);
-  }, "Sumber didaftarkan dan diajukan untuk reviu penggunaan oleh Administrator Sistem.");
+  }, "Sumber didaftarkan dan diajukan untuk reviu penggunaan oleh Manajer Kepatuhan.");
 
   // Ubah status (SUSPENDED / ACTIVE / RETIRED) dengan alasan wajib
   const setStatus = (s: Source, status: string, ok: string) =>
@@ -39,7 +42,7 @@ export function Sumber({ ctx }: { ctx: Ctx }) {
 
   return <>
     <PageHead crumbs="Pusat Regulasi" title="Sumber regulasi"
-      intro="Setiap dokumen korpus berasal dari sumber terdaftar. Hanya sumber berstatus Aktif yang dapat menerima dokumen baru; persetujuan dilakukan Administrator Sistem yang berbeda dari pengaju." />
+      intro="Setiap dokumen korpus berasal dari sumber terdaftar. Administrator Sistem mengelola registri dan status operasional sumber; keputusan permitted-use dilakukan Manajer Kepatuhan." />
     <div className="cols">
       <div>
         <section className="panel">
@@ -61,14 +64,14 @@ export function Sumber({ ctx }: { ctx: Ctx }) {
             {/* Analis: sumber yang dikembalikan (DRAFT) dapat diajukan ulang */}
             {maker && s.status === "DRAFT" && <button className="btn sm" disabled={busy} onClick={() => run(() => api(`/corpus/sources/${s.id}/submit`, { method: "POST" }), "Diajukan ulang untuk reviu.")}>Ajukan ulang</button>}
 
-            {/* Administrator: setujui / tolak (alasan wajib bila ditolak). Server menolak bila penyetuju = pengaju. */}
+            {/* Hanya Manajer Kepatuhan yang boleh menyetujui/menolak permitted-use. */}
             {checker && s.status === "PENDING_USE_REVIEW" && <div className="decision"><h4>Reviu penggunaan sumber</h4>
               <p className="small" style={{ marginTop: 0 }}>Periksa situs, penerbit, dan pernyataan penggunaan. Sumber tanpa pernyataan penggunaan tidak dapat diaktifkan.</p>
               <div className="row"><input className="grow" value={why[s.id] || ""} onChange={e => setWhy({ ...why, [s.id]: e.target.value })} placeholder="Alasan (wajib bila ditolak)" />
                 <button className="btn primary" disabled={busy} onClick={() => run(() => api(`/corpus/sources/${s.id}/decision`, { body: { outcome: "APPROVED" } }), "Sumber disetujui dan kini Aktif.")}>Setujui</button>
                 <button className="btn danger" disabled={busy || !why[s.id]?.trim()} onClick={() => run(() => api(`/corpus/sources/${s.id}/decision`, { body: { outcome: "REJECTED", reason: why[s.id] } }), "Sumber dikembalikan ke analis.")}>Tolak</button></div></div>}
 
-            {/* Administrator: tangguhkan, aktifkan kembali, atau pensiunkan (alasan wajib) */}
+            {/* Administrator Sistem: tangguhkan, aktifkan kembali, atau pensiunkan (alasan wajib). */}
             {steward && (s.status === "ACTIVE" || s.status === "SUSPENDED") && <div className="row" style={{ marginTop: 8 }}>
               <input className="grow" value={why[s.id] || ""} onChange={e => setWhy({ ...why, [s.id]: e.target.value })} placeholder="Alasan perubahan status" />
               {s.status === "ACTIVE"
@@ -93,7 +96,7 @@ export function Sumber({ ctx }: { ctx: Ctx }) {
             <button className="btn primary" disabled={busy || !f.name.trim() || !f.issuer_name.trim() || !f.base_url.trim()} onClick={create}>Daftarkan & ajukan</button>
           </div>
         </section> : <section className="panel"><h2>Tentang registri</h2>
-          <p className="small muted">Pendaftaran sumber dilakukan Analis Regulasi; persetujuan, penangguhan, dan pensiun oleh Administrator Sistem. Peran lain hanya dapat membaca.</p></section>}
+          <p className="small muted">Administrator Sistem mengelola registri dan status operasional sumber. Keputusan permitted-use hanya dilakukan Manajer Kepatuhan.</p></section>}
       </aside>
     </div>
   </>;
