@@ -23,6 +23,7 @@ from app.shared.database import get_db
 from app.shared.errors import AppError
 from app.shared.schemas import ResponseWrapper
 from app.shared.vocabularies import AppRole
+from app.shared.masking import mask_any
 
 router = APIRouter(tags=["platform"])
 
@@ -335,8 +336,8 @@ def audit_export(limit: int = 1000, object_type: Optional[str] = None, object_id
     w.writerow(["id", "occurred_at", "actor", "action", "object_type", "object_id", "before", "after", "correlation_id"])
     for r in rows:
         w.writerow([r["id"], r["occurred_at"], r["actor"], r["action"], r["object_type"], r["object_id"],
-                    json.dumps(r["before"], ensure_ascii=False) if r["before"] else "",
-                    json.dumps(r["after"], ensure_ascii=False) if r["after"] else "", r["correlation_id"]])
+                    json.dumps(mask_any(r["before"]), ensure_ascii=False) if r["before"] else "",
+                    json.dumps(mask_any(r["after"]), ensure_ascii=False) if r["after"] else "", r["correlation_id"]])
     db.add(AuditEvent(actor_type="USER", actor_id=user.id, action="AUDIT_EXPORTED", object_type="audit_event",
                       after_state={"rows": len(rows)}, correlation_id=uuid.uuid4()))
     db.commit()

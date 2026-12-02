@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { Me, Role } from "./types";
-import { PasalText, ROLE_LABEL, canSeePage, canSeePageAny, rolesOf, fmtDate, homeRoute } from "./ui";
+import { PasalText, ROLE_LABEL, canSeePageAny, rolesOf, fmtDate, homeRoute } from "./ui";
 import { api, hasToken, setToken } from "./api";
 import { canDo } from "./permissions";
 import type { Ctx } from "./ui";
@@ -79,7 +79,7 @@ export default function App() {
       <span>PT Bank Sinar Nusantara <span className="muted">(profil sintetis)</span></span>
       <span className="hide-sm">{fmtDate(new Date().toISOString())}</span>
       <span className="spacer" />
-      <span>Masuk sebagai <b>{me.username}</b> — {ROLE_LABEL[me.role]}</span>
+      <span>Masuk sebagai <b>{me.username}</b> — {rolesOf(me).map(r => ROLE_LABEL[r]).join(" + ")}</span>
       <button onClick={logout}>Keluar</button>
     </div></div>
     <div className="mainbar"><div className="wrap">
@@ -92,7 +92,7 @@ export default function App() {
         </div>
       </button>
       <nav className="menu" aria-label="Menu utama">
-        {MENU.map(g => ({ ...g, items: g.items.filter(i => canSeePage(me.role, i.route) && (!i.only || i.only.includes(me.role))) })).filter(g => g.items.length > 0).map(g => {
+        {MENU.map(g => ({ ...g, items: g.items.filter(i => canSeePageAny(rolesOf(me), i.route) && (!i.only || rolesOf(me).some(r => i.only!.includes(r)))) })).filter(g => g.items.length > 0).map(g => {
                     const active = g.items.some(i => i.route === (page === "peraturan" ? "katalog" : page));  // halaman detail ikut menandai Katalog
           if (g.items.length === 1) return <div className="menu-group" key={g.label}><button className={active ? "active" : ""} onClick={() => go(g.items[0].route)}>{g.label}</button></div>;
           return <div key={g.label} className={`menu-group ${open === g.label ? "open" : ""}`} onClick={e => e.stopPropagation()}>
@@ -107,29 +107,29 @@ export default function App() {
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Cari pasal, kewajiban, atau temuan — mis. laporan insiden TI" aria-label="Kata kunci pencarian" />
         <button type="submit">Cari</button>
       </form>
-      <div className="chips">{SEARCH_KINDS.filter(k => k === "Kewajiban" ? canDo(me.role, "obligation", "R") : k === "Temuan" ? canDo(me.role, "finding", "R") : true).map(k => <button key={k} type="button" className={`chip-filter ${k === kind ? "on" : ""}`} onClick={() => setKind(k)}>{k}</button>)}</div>
+      <div className="chips">{SEARCH_KINDS.filter(k => k === "Kewajiban" ?  rolesOf(me).some(r => rolesOf(me).some(r => canDo(r, "finding", "R"))) : k === "Temuan" ? canDo(me.role, "finding", "R") : true).map(k => <button key={k} type="button" className={`chip-filter ${k === kind ? "on" : ""}`} onClick={() => setKind(k)}>{k}</button>)}</div>
     </div></div>
     <main className="wrap">
       {msg && <div className={`notice ${msg.kind}`} role="status"><span>{msg.text}</span><button onClick={() => setMsg(null)}>Tutup</button></div>}
-            {canSeePage(me.role, page) && page === "katalog" && <Katalog ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "peraturan" && <Peraturan ctx={ctx} id={param} />}
-      {!canSeePage(me.role, page) && (queueMicrotask(() => go(homeRoute(me.role))), null)}
-      {canSeePage(me.role, page) && page === "beranda" && (me.role === "EXECUTIVE" ? <Postur ctx={ctx} /> : <Beranda ctx={ctx} />)}
-{canSeePage(me.role, page) && page === "kontrol-saya" && <KontrolSaya ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "regulasi" && <Regulasi ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "perubahan" && <Perubahan ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "sumber" && <Sumber ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "keberlakuan" && <Keberlakuan ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "admin" && <Admin ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "kewajiban" && <Kewajiban ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "kontrol" && <Kontrol ctx={ctx} selected={param} />}
-      {canSeePage(me.role, page) && page === "asesmen" && <Asesmen ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "temuan" && <Temuan ctx={ctx} selected={param} />}
-      {canSeePage(me.role, page) && page === "laporan" && <Laporan ctx={ctx} selected={param} />}
-      {canSeePage(me.role, page) && page === "audit" && <Audit ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "auditor" && <Auditor ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "copilot" && <Copilot ctx={ctx} />}
-      {canSeePage(me.role, page) && page === "cari" && <Cari ctx={ctx} kind={decodeURIComponent(param || "Semua")} q={decodeURIComponent(route.split("/").slice(2).join("/"))} />}
+            {canSeePageAny(rolesOf(me), page) && page === "katalog" && <Katalog ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "peraturan" && <Peraturan ctx={ctx} id={param} />}
+      {!canSeePageAny(rolesOf(me), page) && (queueMicrotask(() => go(homeRoute(me.role))), null)}
+      {canSeePageAny(rolesOf(me), page) && page === "beranda" && (me.role === "EXECUTIVE" ? <Postur ctx={ctx} /> : <Beranda ctx={ctx} />)}
+{canSeePageAny(rolesOf(me), page) && page === "kontrol-saya" && <KontrolSaya ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "regulasi" && <Regulasi ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "perubahan" && <Perubahan ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "sumber" && <Sumber ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "keberlakuan" && <Keberlakuan ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "admin" && <Admin ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "kewajiban" && <Kewajiban ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "kontrol" && <Kontrol ctx={ctx} selected={param} />}
+      {canSeePageAny(rolesOf(me), page) && page === "asesmen" && <Asesmen ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "temuan" && <Temuan ctx={ctx} selected={param} />}
+      {canSeePageAny(rolesOf(me), page) && page === "laporan" && <Laporan ctx={ctx} selected={param} />}
+      {canSeePageAny(rolesOf(me), page) && page === "audit" && <Audit ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "auditor" && <Auditor ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "copilot" && <Copilot ctx={ctx} />}
+      {canSeePageAny(rolesOf(me), page) && page === "cari" && <Cari ctx={ctx} kind={decodeURIComponent(param || "Semua")} q={decodeURIComponent(route.split("/").slice(2).join("/"))} />}
     </main>
     {/* Footer ringkas: nama aplikasi + program, rata tengah (lihat footer.site di styles.css) */}
     <footer className="site"><div className="wrap">
@@ -156,8 +156,7 @@ function Login({ onDone }: { onDone: (m: Me) => void }) {
   const [u, setU] = useState("officer"), [p, setP] = useState("demo1234"), [err, setErr] = useState("");
   const go = async (e: FormEvent) => {
     e.preventDefault();
-        try { const r = await api("/auth/login", { body: { username: u, password: p } }); setToken(r.access_token); const m = { username: r.username, role: r.role, roles: r.roles, user_id: r.user_id }; sessionStorage.setItem("rcip_me", JSON.stringify(m)); onDone(m); }
-    catch (e) { setErr((e as Error).message); }
+            try { const r = await api("/auth/login", { body: { username: u, password: p } }); setToken(r.access_token); const m = { username: r.username, role: r.role, roles: r.roles, user_id: r.user_id }; sessionStorage.setItem("rcip_me", JSON.stringify(m)); onDone(m); } catch (e: any) { setErr(e.message); }
   };
   return <div className="login-shell">
     <section className="login-art">

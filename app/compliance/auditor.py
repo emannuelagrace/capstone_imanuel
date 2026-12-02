@@ -2,6 +2,7 @@ import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends
+from psycopg import rows
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -16,6 +17,7 @@ from app.shared.database import get_db
 from app.shared.errors import AppError
 from app.shared.schemas import ResponseWrapper
 from app.shared.storage import get_object
+from app.shared.masking import mask_any
 
 router = APIRouter(prefix="/api/v1/compliance/auditor", tags=["auditor"])
 R = V.AppRole
@@ -298,7 +300,13 @@ def audit_ai_logs(only_flagged: bool = False, limit: int = 100, db: Session = De
         WHERE {' AND '.join(where)}
         ORDER BY l.created_at DESC LIMIT :lim
     """), {"lim": max(1, min(limit, 300))}).all()
-    return ResponseWrapper(data=[dict(r._mapping) for r in rows])
+    out = []
+    for r in rows:
+        d = dict(r._mapping)
+        for k in ("prompt_rendered", "raw_response", "corrected_text"):
+            d[k] = mask_any(d.get(k))          # PDF hal. 24: masking data sensitif pada log AI
+        out.append(d)
+    return ResponseWrapper(data=out)
 
 
 @router.get("/governance-logs", response_model=ResponseWrapper[dict])

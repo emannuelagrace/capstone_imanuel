@@ -12,7 +12,7 @@ import pytest
 from app.shared import rbac_matrix as M
 
 GRID = """
-source_registry       | CRU   | R   | -     | R  | R  | R | -  | CRUD
+source_registry       | CRU   | R   | -     | R  | RA | R | -  | CRUD
 ingestion             | CRUX  | R   | -     | R  | R  | R | -  | RX
 document_version      | CR    | R   | -     | R  | R  | R | R  | R
 provision_correction  | CRU   | R   | -     | R  | R  | R | -  | -

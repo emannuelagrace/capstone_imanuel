@@ -12,7 +12,7 @@ export function Admin({ ctx }: { ctx: Ctx }) {
   const userRoles = ctx.me.roles?.length ? ctx.me.roles : [ctx.me.role];
   const isAdmin = userRoles.includes("SYSTEM_ADMINISTRATOR");
   const [cfg, reload] = useLoad<any[]>(() => api("/config"), [], ctx.notify);
-  const [users, reloadUsers] = useLoad<(User & { is_active: boolean; email: string })[]>(() => can(ctx.me.role, "user_admin_read") ? api("/admin/users") : Promise.resolve([]), [], ctx.notify);
+  const [users, reloadUsers] = useLoad<(User & { is_active: boolean; email: string })[]>(() => userRoles.some(r => can(r, "user_admin_read")) ? api("/admin/users") : Promise.resolve([]), [], ctx.notify);
   const [nu, setNu] = useState(emptyNew);
   const userAct = useAction(ctx.notify, reloadUsers);
   const canMetrics = userRoles.some(r => ["SYSTEM_ADMINISTRATOR", "INTERNAL_AUDITOR"].includes(r));

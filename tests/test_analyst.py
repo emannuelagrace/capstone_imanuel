@@ -35,9 +35,12 @@ def _upload(client, h, doc, content: bytes, origin=ORIGIN, name="u.txt"):
 
 
 def test_source_registry_lifecycle(client):
-    a, m, o = login(client, "analyst"), login(client, "admin"), login(client, "officer")  # m = Administrator (penyetuju sumber)
+    a, m, o = login(client, "analyst"), login(client, "manager"), login(client, "officer")  # m = Manajer Kepatuhan (penyetuju sumber)
+    ad = login(client, "admin")                                                            # Administrator: operasional saja
     sid, body = _source(client)
-    srcs = {s["id"]: s for s in client.get(f"{P}/corpus/sources", headers=o).json()["data"]}
+    assert client.post(f"{P}/corpus/sources/{sid}/decision", headers=a, json={"outcome": "APPROVED"}).status_code == 403
+    assert client.post(f"{P}/corpus/sources/{sid}/decision", headers=ad,
+                       json={"outcome": "APPROVED"}).status_code == 403
     assert srcs[sid]["status"] == "PENDING_USE_REVIEW" and srcs[sid]["submitted_by"] == "analyst"
     # sumber ganda ditolak (nama sama)
     dup = client.post(f"{P}/corpus/sources", headers=a, json={**body, "base_url": "https://lain.example.id"})
@@ -63,7 +66,7 @@ def test_source_registry_lifecycle(client):
 
 def test_source_without_permitted_use_cannot_be_approved(client):
     sid, _ = _source(client, permitted_use_statement="")
-    r = client.post(f"{P}/corpus/sources/{sid}/decision", headers=login(client, "admin"), json={"outcome": "APPROVED"})
+    r = client.post(f"{P}/corpus/sources/{sid}/decision", headers=login(client, "manager"), json={"outcome": "APPROVED"})
     assert r.status_code == 422 and r.json()["error_code"] == "PERMITTED_USE_REQUIRED"
 
 

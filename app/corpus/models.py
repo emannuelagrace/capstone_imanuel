@@ -163,3 +163,15 @@ class TaxonomyLabel(Base):
     reason = Column(Text)
     decided_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+class TaxonomyRule(Base):
+    __tablename__ = "taxonomy_rule"
+    __table_args__ = S
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    dimension = Column(String, nullable=False)
+    keyword = Column(String, nullable=False)
+    value = Column(String, nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

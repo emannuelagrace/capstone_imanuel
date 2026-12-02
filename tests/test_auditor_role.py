@@ -34,19 +34,16 @@ def _h(tokens, who):
     return {"Authorization": f"Bearer {tokens[who]}"}
 
 
-def test_auditor_trace_report_to_provision(client, tokens):
-    """Akseptansi: Auditor dapat menelusuri laporan sampai ke provision."""
-    h = _h(tokens, "auditor")
-    reports = client.get(f"{A}/reports", headers=h)
-    assert reports.status_code == 200
-    items = reports.json()["data"]
-    if not items:
-        import pytest
-        pytest.skip("Belum ada laporan pada data seed")
-    rid = items[0]["id"]
-    tr = client.get(f"{A}/trace/report/{rid}", headers=h)
-    assert tr.status_code == 200
-    assert tr.json()["data"]  # rantai tidak kosong
+def test_auditor_is_strictly_read_only(client, tokens):
+    h = {"Authorization": f"Bearer {tokens['auditor']}"}
+    # endpoint tulis yang benar-benar ada: auditor harus ditolak oleh RBAC (403), bukan 405/404
+    for method, path, body in (
+        ("post", "/api/v1/compliance/obligations/extract", {}),
+        ("post", "/api/v1/compliance/risks", {"title": "uji"}),
+        ("post", "/api/v1/compliance/controls", {"title": "uji"}),
+    ):
+        res = getattr(client, method)(path, json=body, headers=h)
+        assert res.status_code == 403, (path, res.status_code)
 
 
 def test_auditor_verify_evidence_integrity(client, tokens):

@@ -23,6 +23,11 @@ from app.shared.database import get_db
 from app.shared.errors import AppError
 from app.shared.schemas import ResponseWrapper
 from app.shared.vocabularies import AppRole, ControlPoint
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert      # <- baris baru
+
+from app.corpus.models import (Change, ChangeSet, Document, DocumentVersion, Provision, ProvisionVersion, Relationship,
+                               TaxonomyLabel, TaxonomyRule)          # <- tambah TaxonomyRule
 
 router = APIRouter(prefix="/api/v1/corpus", tags=["corpus-review"])
 R = AppRole
@@ -63,6 +68,31 @@ ALLOWED_LABELS = {"THEME": set(THEME_RULES.values()), "POPULATION": set(POPULATI
                   "OBLIGATION_CHARACTER": {"Pelaporan", "Notifikasi", "Tata kelola", "Pengendalian operasional", "Larangan",
                                            "Penatausahaan dokumen", "Pengungkapan", "Perizinan"},
                   "MATERIALITY": {"Tinggi", "Sedang", "Rendah"}}
+
+# ---- Aturan klasifikasi yang dikelola Administrator Sistem (PDF hal. 7: "Mengelola taxonomy dan rule") ----
+RULE_DIMENSIONS = ("THEME", "POPULATION")
+_DEFAULT_RULES = {"THEME": THEME_RULES, "POPULATION": POPULATION_RULES}
+RULE_ADMIN = AppRole.SYSTEM_ADMINISTRATOR.value
+
+
+def ensure_default_rules(db: Session) -> None:
+    """Isi tabel aturan dari konstanta bawaan bila masih kosong (idempoten, aman untuk akses bersamaan)."""
+    if db.scalar(select(func.count()).select_from(TaxonomyRule)):
+        return
+    rows = [{"dimension": d, "keyword": k, "value": v, "is_active": True}
+            for d, rules in _DEFAULT_RULES.items() for k, v in rules.items()]
+    db.execute(pg_insert(TaxonomyRule).values(rows).on_conflict_do_nothing(index_elements=["dimension", "keyword"]))
+    db.flush()
+
+
+def active_rules(db: Session, dim: str) -> dict[str, str]:
+    ensure_default_rules(db)
+    return {r.keyword: r.value for r in db.scalars(select(TaxonomyRule).where(
+        TaxonomyRule.dimension == dim, TaxonomyRule.is_active.is_(True)))}
+
+
+def allowed_values(db: Session, dim: str) -> set[str]:
+    return set(active_rules(db, dim).values()) if dim in RULE_DIMENSIONS else set(ALLOWED_LABELS.get(dim, set()))
 
 
 class ValidateChangeIn(BaseModel):
@@ -426,8 +456,8 @@ def resubmit_relationship(rid: str, body: RelationshipUpdateIn, db: Session = De
 def suggest_labels(db: Session, doc: Document) -> list[TaxonomyLabel]:
     title = doc.title_id.lower()
     created = []
-    for dim, rules in (("THEME", THEME_RULES), ("POPULATION", POPULATION_RULES)):
-        for kw, value in rules.items():
+    for dim in RULE_DIMENSIONS:
+        for kw, value in active_rules(db, dim).items():
             if kw in title and not db.scalar(select(TaxonomyLabel.id).where(
                     TaxonomyLabel.document_id == doc.id, TaxonomyLabel.dimension == dim, TaxonomyLabel.value == value)):
                 lbl = TaxonomyLabel(document_id=doc.id, dimension=dim, value=value, state="SUGGESTED", source="RULE",
@@ -458,7 +488,7 @@ def suggest(doc_id: str, db: Session = Depends(get_db), user: AppUser = Depends(
 @router.post("/documents/{doc_id}/labels", response_model=ResponseWrapper[dict])
 def add_label(doc_id: str, body: LabelIn, db: Session = Depends(get_db), user: AppUser = Depends(TAX_WRITE)):
     doc = get_or_404(db, Document, doc_id)
-    if body.value not in ALLOWED_LABELS.get(body.dimension, set()):
+    if body.value not in allowed_values(db, body.dimension):
         raise AppError(422, "LABEL_NOT_IN_TAXONOMY", "Label harus berasal dari taksonomi terkendali (E6.1)")
     lbl = TaxonomyLabel(document_id=doc.id, dimension=body.dimension, value=body.value, state="CONFIRMED",
                         source="HUMAN", decided_by=user.id)
@@ -489,15 +519,70 @@ def remove_label(lid: str, body: ReasonIn, db: Session = Depends(get_db), user: 
 @router.get("/taxonomy/overview", response_model=ResponseWrapper[dict])
 def taxonomy_overview(state: Optional[str] = None, db: Session = Depends(get_db),
                       _: AppUser = Depends(TAX_READ)):
-    """Vocabulary terkendali, aturan saran otomatis, dan daftar label lintas dokumen."""
+    """Vocabulary terkendali, aturan klasifikasi, dan daftar label lintas dokumen."""
+    ensure_default_rules(db)
+    db.commit()
     q = (select(TaxonomyLabel, Document.canonical_number)
          .join(Document, Document.id == TaxonomyLabel.document_id))
     if state:
         q = q.where(TaxonomyLabel.state == state)
     rows = db.execute(q.order_by(TaxonomyLabel.dimension, TaxonomyLabel.value).limit(300)).all()
+    rules = db.scalars(select(TaxonomyRule).order_by(TaxonomyRule.dimension, TaxonomyRule.keyword)).all()
+    dims = (*RULE_DIMENSIONS, "OBLIGATION_CHARACTER", "MATERIALITY")
     return ResponseWrapper(data={
-        "vocabulary": {k: sorted(v) for k, v in ALLOWED_LABELS.items()},
-        "rules": {"THEME": THEME_RULES, "POPULATION": POPULATION_RULES},
+        "vocabulary": {d: sorted(allowed_values(db, d)) for d in dims},
+        "rules": [{"id": str(x.id), "dimension": x.dimension, "keyword": x.keyword, "value": x.value,
+                   "is_active": x.is_active} for x in rules],
         "labels": [{"id": str(lb.id), "document": num, "dimension": lb.dimension, "value": lb.value,
                     "state": lb.state, "source": lb.source, "reason": lb.reason} for lb, num in rows],
     })
+
+
+class RuleIn(BaseModel):
+    dimension: str
+    keyword: str
+    value: str
+    justification: str
+
+
+class RuleUpdateIn(BaseModel):
+    value: Optional[str] = None
+    is_active: Optional[bool] = None
+    justification: str
+
+
+@router.post("/taxonomy/rules", response_model=ResponseWrapper[dict])
+def create_rule(body: RuleIn, db: Session = Depends(get_db),
+                user: AppUser = Depends(require("taxonomy", "C", only=[RULE_ADMIN]))):
+    if body.dimension not in RULE_DIMENSIONS:
+        raise AppError(422, "RULE_DIMENSION_INVALID", f"Dimensi aturan harus salah satu dari: {', '.join(RULE_DIMENSIONS)}")
+    kw = require_text(body.keyword, "keyword").strip().lower()
+    val = require_text(body.value, "value").strip()
+    why = require_text(body.justification, "justification")
+    ensure_default_rules(db)
+    if db.scalar(select(TaxonomyRule.id).where(TaxonomyRule.dimension == body.dimension, TaxonomyRule.keyword == kw)):
+        raise AppError(409, "RULE_EXISTS", "Aturan dengan kata kunci tersebut sudah ada pada dimensi ini")
+    rule = TaxonomyRule(dimension=body.dimension, keyword=kw, value=val, is_active=True, created_by=user.id)
+    db.add(rule)
+    db.flush()
+    audit(db, user.id, "TAXONOMY_RULE_CREATED", "taxonomy_rule", rule.id,
+          after={"dimension": rule.dimension, "keyword": kw, "value": val, "justification": why})
+    db.commit()
+    return ResponseWrapper(data={"id": str(rule.id)})
+
+
+@router.post("/taxonomy/rules/{rid}", response_model=ResponseWrapper[dict])
+def update_rule(rid: str, body: RuleUpdateIn, db: Session = Depends(get_db),
+                user: AppUser = Depends(require("taxonomy", "U", only=[RULE_ADMIN]))):
+    rule = get_or_404(db, TaxonomyRule, rid)
+    why = require_text(body.justification, "justification")
+    before = {"value": rule.value, "is_active": rule.is_active}
+    if body.value is not None:
+        rule.value = require_text(body.value, "value").strip()
+    if body.is_active is not None:
+        rule.is_active = body.is_active
+    rule.updated_at = now()
+    audit(db, user.id, "TAXONOMY_RULE_UPDATED", "taxonomy_rule", rule.id, before=before,
+          after={"value": rule.value, "is_active": rule.is_active, "justification": why})
+    db.commit()
+    return ResponseWrapper(data={"id": str(rule.id), "value": rule.value, "is_active": rule.is_active})

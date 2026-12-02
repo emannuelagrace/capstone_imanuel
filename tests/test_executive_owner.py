@@ -44,6 +44,7 @@ def test_owner_workspace_shape(client, H):
     d = r.json()["data"]
     assert set(d) == {"controls", "findings"}
     assert any(f["id"] == fid and f["needs_plan"] for f in d["findings"])
+    assert {"controls", "findings"} <= set(d)
 
 
 @pytest.mark.parametrize("who", ["officer", "manager", "executive", "auditor"])
