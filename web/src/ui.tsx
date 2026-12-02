@@ -115,6 +115,7 @@ const ONLY_ROLE: Record<string, Role[]> = { "kontrol-saya": ["BUSINESS_CONTROL_O
 const ROLE_ROUTES: Partial<Record<Role, string[]>> = {
   EXECUTIVE: ["beranda", "laporan", "cari", "peraturan", "copilot"],
   BUSINESS_CONTROL_OWNER: ["kontrol-saya", "temuan", "cari", "peraturan", "copilot"],
+  INTERNAL_AUDITOR: ["regulasi", "katalog", "peraturan", "perubahan", "sumber", "temuan", "laporan", "audit", "auditor", "cari"],
 };
 /** Halaman awal setelah login. */
 export const homeRoute = (role: Role): string =>
