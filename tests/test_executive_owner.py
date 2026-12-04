@@ -42,7 +42,7 @@ def test_owner_workspace_shape(client, H):
     r = client.get(f"{P}/compliance/owner/workspace", headers=H["owner"])
     assert r.status_code == 200, r.text
     d = r.json()["data"]
-    assert set(d) == {"controls", "findings"}
+    assert set(d) == {"summary", "controls", "findings", "owned_obligations"}
     assert any(f["id"] == fid and f["needs_plan"] for f in d["findings"])
     assert {"controls", "findings"} <= set(d)
 

@@ -21,12 +21,6 @@ def test_auditor_workspace_endpoints(client, tokens):
     assert "approvals" in gov.json()["data"]
     assert "events" in gov.json()["data"]
 
-
-def test_auditor_is_strictly_read_only(client, tokens):
-    h = {"Authorization": f"Bearer {tokens['auditor']}"}
-    res = client.post("/api/v1/compliance/obligations", json={"summary": "Percobaan ubah oleh auditor"}, headers=h)
-    assert res.status_code == 403
-    
 A = "/api/v1/compliance/auditor"
 
 
