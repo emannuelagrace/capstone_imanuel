@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T17:12:13.676876+00:00",
+  "generated_at": "2026-12-07T13:25:43.878965+00:00",
   "extraction": {
     "model_id": "rule-based-v2",
     "standard": {
@@ -683,17 +683,33 @@
   },
   "copilot": {
     "grounded_questions": 30,
-    "hit_at_3": 0.967,
-    "answered": 29,
+    "hit_at_3": 0.9,
+    "answered": 28,
     "citation_rate": 1.0,
     "out_of_corpus": 10,
     "refusal_rate": 1.0,
     "misses": [
       {
-        "q": "Berapa hari tindak lanjut pengaduan konsumen?",
+        "q": "Berapa lama dokumen nasabah ditatausahakan setelah hubungan usaha berakhir?",
         "expected": [
-          "POJK S-22/2023|Pasal 33",
-          "PBI S-03/2023|Pasal 14"
+          "POJK S-08/2023|Pasal 30"
+        ],
+        "got": []
+      },
+      {
+        "q": "Apakah direksi boleh merangkap jabatan di lembaga jasa keuangan lain?",
+        "expected": [
+          "POJK S-17/2023|Pasal 38"
+        ],
+        "got": [
+          "NOMOR 16 TAHUN 2024|Pasal 16",
+          "NOMOR 16 TAHUN 2024|Pasal 14"
+        ]
+      },
+      {
+        "q": "Kapan laporan keuangan triwulanan dipublikasikan?",
+        "expected": [
+          "POJK S-37/2019|Pasal 5"
         ],
         "got": []
       }
@@ -718,7 +734,7 @@
       1.0
     ],
     "copilot_hit_at_3": [
-      0.967,
+      0.9,
       0.8
     ]
   },

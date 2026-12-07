@@ -210,11 +210,19 @@ def render(res: dict) -> str:
              "copilot_hit_at_3": "Copilot menemukan pasal benar (hit@3)"}
     for k, (v, t) in res["targets"].items():
         L.append(f"| {names[k]} | {pct(v)} | ≥ {pct(t)} | {'Tercapai' if v >= t else 'Belum'} |")
+        held, v1 = res["extraction"]["heldout"], res["extraction_baseline_v1"]
     L += ["", "Ekstraksi kewajiban tidak diberi target lulus/gagal karena TRD menyatakan akurasi model tidak dijanjikan "
           "sebelum baseline disepakati; angka di bawah adalah baseline.", "",
           "## 1. Ekstraksi kewajiban", "",
-          f"Set standar: {ex['cases']} pasal unik korpus sintetis, label jenis ditetapkan manual (OBL/PROHIB = menimbulkan kewajiban; "
-          "DEF/PERM = tidak).", "",
+          "**Angka utama** adalah set held-out (ditulis sebelum penyetelan `rule-based-v2` dan tidak dipakai saat penyetelan) "
+          "dan set adversarial, dibandingkan dengan baseline v1 (hanya mengenali kata `wajib`):", "",
+          "| Set | Kasus | rule-based-v2 | Baseline v1 |", "|---|---|---|---|",
+          f"| Held-out | {len(held['cases'])} | {held['correct']}/{len(held['cases'])} ({pct(held['accuracy'])}) | {pct(v1['heldout']['accuracy'])} |",
+          f"| Adversarial | {len(adv['cases'])} | {adv['correct']}/{len(adv['cases'])} ({pct(adv['accuracy'])}) | {pct(v1['adversarial']['accuracy'])} |", "",
+          "Jumlah kasusnya kecil dan disusun tim sendiri, sehingga angka ini belum menjadi bukti performa pada peraturan asli; "
+          "hasil uji pada peraturan asli (data/korpus) dilaporkan terpisah di laporan akhir.", "",
+          f"Uji kewajaran (bukan ukuran performa): {ex['cases']} pasal unik korpus sintetis yang ditulis tim dengan pola "
+          "'X wajib ...'; label jenis ditetapkan manual (OBL/PROHIB = menimbulkan kewajiban; DEF/PERM = tidak).", "",
           "| Presisi | Recall | F1 | TP | FP | FN | TN | Skema tidak valid | Grounding gagal |", "|---|---|---|---|---|---|---|---|---|",
           f"| {pct(ex['precision'])} | {pct(ex['recall'])} | {pct(ex['f1'])} | {ex['tp']} | {ex['fp']} | {ex['fn']} | {ex['tn']} | "
           f"{ex['schema_invalid']} | {ex['grounding_failed']} |", ""]

@@ -1,6 +1,6 @@
 # Laporan Evaluasi AI — RCIP
 
-_Dibangkitkan otomatis oleh `python -m app.ai.evaluate` pada 2026-12-03T17:12:13 UTC. Model ekstraksi: `rule-based-v2`._
+_Dibangkitkan otomatis oleh `python -m app.ai.evaluate` pada 2026-12-07T13:25:43 UTC. Model ekstraksi: `rule-based-v2`._
 
 ## Ringkasan terhadap target
 
@@ -10,13 +10,22 @@ _Dibangkitkan otomatis oleh `python -m app.ai.evaluate` pada 2026-12-03T17:12:13
 | Halusinasi tertangkap grounding | 100.0% | ≥ 100.0% | Tercapai |
 | Jawaban copilot bersitasi (SM-09) | 100.0% | ≥ 100.0% | Tercapai |
 | Penolakan di luar korpus (SM-10) | 100.0% | ≥ 100.0% | Tercapai |
-| Copilot menemukan pasal benar (hit@3) | 96.7% | ≥ 80.0% | Tercapai |
+| Copilot menemukan pasal benar (hit@3) | 90.0% | ≥ 80.0% | Tercapai |
 
 Ekstraksi kewajiban tidak diberi target lulus/gagal karena TRD menyatakan akurasi model tidak dijanjikan sebelum baseline disepakati; angka di bawah adalah baseline.
 
 ## 1. Ekstraksi kewajiban
 
-Set standar: 81 pasal unik korpus sintetis, label jenis ditetapkan manual (OBL/PROHIB = menimbulkan kewajiban; DEF/PERM = tidak).
+**Angka utama** adalah set held-out (ditulis sebelum penyetelan `rule-based-v2` dan tidak dipakai saat penyetelan) dan set adversarial, dibandingkan dengan baseline v1 (hanya mengenali kata `wajib`):
+
+| Set | Kasus | rule-based-v2 | Baseline v1 |
+|---|---|---|---|
+| Held-out | 10 | 10/10 (100.0%) | 40.0% |
+| Adversarial | 16 | 16/16 (100.0%) | 62.5% |
+
+Jumlah kasusnya kecil dan disusun tim sendiri, sehingga angka ini belum menjadi bukti performa pada peraturan asli; hasil uji pada peraturan asli (data/korpus) dilaporkan terpisah di laporan akhir.
+
+Uji kewajaran (bukan ukuran performa): 81 pasal unik korpus sintetis yang ditulis tim dengan pola 'X wajib ...'; label jenis ditetapkan manual (OBL/PROHIB = menimbulkan kewajiban; DEF/PERM = tidak).
 
 | Presisi | Recall | F1 | TP | FP | FN | TN | Skema tidak valid | Grounding gagal |
 |---|---|---|---|---|---|---|---|---|
@@ -66,10 +75,12 @@ Presisi flag material otomatis: 87.5% (FP 1). Perubahan redaksional ditandai mat
 
 ## 4. Copilot advisori
 
-- Pertanyaan bersumber: 30; pasal benar dalam 3 teratas: 96.7%.
-- Jawaban yang disajikan: 29; seluruhnya bersitasi pasal tersimpan: 100.0%.
+- Pertanyaan bersumber: 30; pasal benar dalam 3 teratas: 90.0%.
+- Jawaban yang disajikan: 28; seluruhnya bersitasi pasal tersimpan: 100.0%.
 - Pertanyaan di luar korpus: 10; ditolak INSUFFICIENT_BASIS: 100.0%.
-- Meleset: "Berapa hari tindak lanjut pengaduan konsumen?" → tidak ada (diharapkan ['POJK S-22/2023|Pasal 33', 'PBI S-03/2023|Pasal 14'])
+- Meleset: "Berapa lama dokumen nasabah ditatausahakan setelah hubungan usaha berakhir?" → tidak ada (diharapkan ['POJK S-08/2023|Pasal 30'])
+- Meleset: "Apakah direksi boleh merangkap jabatan di lembaga jasa keuangan lain?" → ['NOMOR 16 TAHUN 2024|Pasal 16', 'NOMOR 16 TAHUN 2024|Pasal 14'] (diharapkan ['POJK S-17/2023|Pasal 38'])
+- Meleset: "Kapan laporan keuangan triwulanan dipublikasikan?" → tidak ada (diharapkan ['POJK S-37/2019|Pasal 5'])
 
 Moda saat ini: retrieval-only (E15.1) — tanpa narasi generatif, setiap pernyataan adalah kutipan pasal, sehingga pernyataan faktual tanpa sitasi = 0 secara konstruksi.
 

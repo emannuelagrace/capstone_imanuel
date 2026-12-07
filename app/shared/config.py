@@ -48,3 +48,7 @@ class Settings(BaseSettings):
 
 settings = Settings()
 settings.check_required()
+# Hosting (mis. Render) memberi alamat "postgres://" / "postgresql://"; aplikasi memakai driver psycopg 3
+if settings.DATABASE_URL.startswith(("postgres://", "postgresql://")):
+    settings.DATABASE_URL = "postgresql+psycopg://" + settings.DATABASE_URL.split("://", 1)[1]
+    
