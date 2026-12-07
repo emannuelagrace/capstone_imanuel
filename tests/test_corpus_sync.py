@@ -1,5 +1,4 @@
-"""Sinkronisasi korpus tim (app/corpus/sync.py): draf ikut dibagikan, perubahan terbaru menang,
-penghapusan diteruskan, impor idempoten, dan ekspor otomatis dari endpoint."""
+"""Sinkronisasi korpus tim (app/corpus/sync.py): draf ikut dibagikan, perubahan terbaru menang, penghapusan diteruskan, impor idempoten, dan ekspor otomatis dari endpoint."""
 import json
 import uuid
 from datetime import date
@@ -7,7 +6,7 @@ from datetime import date
 import pytest
 
 from app.corpus import sync
-from tests.conftest import ORIGIN, P, login
+from tests.conftest import ORIGIN, RETRIEVED, P, login
 
 
 @pytest.fixture()
@@ -36,7 +35,7 @@ def test_draft_is_shared_then_updates_and_deletions_follow(client, korpus):
         "canonical_number": f"POJK TEST/{tag}/Sinkron", "title_id": "Uji sinkron"}).json()["data"]["id"]
     body = f"Pasal 1\nBank wajib melaporkan {tag} setiap bulan.\nPasal 2\nPelanggaran dikenai sanksi."
     up = client.post(f"{P}/corpus/documents/{doc}/versions", headers=a, files={"file": ("s.txt", body.encode())},
-                     data={"effective_date": str(date.today()), "origin_url": ORIGIN}).json()["data"]
+                     data={"effective_date": str(date.today()), "origin_url": ORIGIN, "retrieved_at": RETRIEVED}).json()["data"]
 
     # 1) ekspor otomatis: unggahan DRAF langsung tertulis ke data/korpus
     folder = next(korpus.iterdir())
@@ -69,7 +68,7 @@ def test_draft_is_shared_then_updates_and_deletions_follow(client, korpus):
     # 4) versi draf kedua dihapus di laptop asal → penanda hapus → laptop lain ikut menghapus
     up2 = client.post(f"{P}/corpus/documents/{doc}/versions", headers=a,
                       files={"file": ("s2.txt", (body + " v2").encode())},
-                      data={"effective_date": str(date.today()), "origin_url": ORIGIN}).json()["data"]
+                      data={"effective_date": str(date.today()), "origin_url": ORIGIN, "retrieved_at": RETRIEVED}).json()["data"]
     _as_other_laptop(folder, other)
     assert sync.import_all()["versi_baru"] == 1
     assert len(_docs(client, a)[other]["versions"]) == 2
@@ -86,7 +85,7 @@ def test_deleted_draft_document_is_removed_elsewhere(client, korpus):
         "canonical_number": f"POJK TEST/{tag}/Hapus", "title_id": "Uji hapus"}).json()["data"]["id"]
     client.post(f"{P}/corpus/documents/{doc}/versions", headers=a,
                 files={"file": ("h.txt", f"Pasal 1\nIsi pasal {tag} cukup panjang.".encode())},
-                data={"effective_date": str(date.today()), "origin_url": ORIGIN})
+                data={"effective_date": str(date.today()), "origin_url": ORIGIN, "retrieved_at": RETRIEVED})
     folder = next(korpus.iterdir())
     other = f"ZZZ UJI/{tag}"
     _as_other_laptop(folder, other)

@@ -2,7 +2,7 @@ let token = sessionStorage.getItem("rcip_token") || "";
 export const setToken = (t: string) => { token = t; t ? sessionStorage.setItem("rcip_token", t) : sessionStorage.removeItem("rcip_token"); };
 export const hasToken = () => !!token;
 
-// [A5] offending = detail tambahan dari server (mis. dokumen yang sudah ada saat DUPLICATE_SUSPECTED)
+// offending = detail tambahan dari server (mis. dokumen yang sudah ada saat DUPLICATE_SUSPECTED)
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status: number, public offending?: any) { super(message); }
 }
@@ -32,7 +32,7 @@ export async function download(path: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** [A6] Buka berkas (mis. PDF asli versi regulasi) di tab baru dengan token.
+/** Buka berkas (mis. PDF asli versi regulasi) di tab baru dengan token.
  *  Tab dibuka lebih dulu (sinkron, saat klik) agar tidak diblokir pemblokir pop-up, lalu diisi setelah berkas terunduh. */
 export async function openFile(path: string) {
   const tab = window.open("", "_blank");

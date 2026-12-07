@@ -4,7 +4,7 @@ RCIP membantu organisasi membuktikan kepatuhan: setiap kewajiban dapat ditelusur
 
 ## Masuk & navigasi
 
-Buka `http://localhost:5173`, pilih persona demo (password `demo1234`). Bagian atas layar:
+Buka `http://localhost:5173`, ketik username dan password akun Anda (akun demo: password = nama pengguna + `123`, mis. `analyst123`). Bagian atas layar:
 - **Strip atas** — organisasi, tanggal, akun dan perannya, tombol Keluar.
 - **Menu** — *Pusat Regulasi* (korpus, perubahan, tanya regulasi), *Kepatuhan* (keberlakuan, kewajiban, risiko & kontrol, asesmen), *Temuan & Remediasi*, *Laporan & Audit* (laporan, jejak audit, administrasi).
 - **Pencarian** — ketik kata kunci, pilih kategori (Semua/Peraturan/Kewajiban/Temuan).
@@ -14,9 +14,12 @@ Aturan umum: tombol yang tidak sesuai peran Anda tidak ditampilkan, dan server t
 
 ## Analis Regulasi (`analyst`)
 
-1. **Korpus & pasal** — daftarkan dokumen, unggah versi (.pdf/.txt), periksa hasil segmentasi pasal, lalu **Publikasikan** (versi terbit tidak dapat diubah).
-2. **Klasifikasi & silsilah** (panel kanan Korpus) — konfirmasi atau hapus label saran aturan; usulkan relasi *mengubah/mencabut* dengan memilih pasal penetap.
+1. **Korpus & pasal** — daftarkan dokumen, unggah versi (.pdf/.txt), periksa hasil segmentasi pasal, lalu **Publikasikan** (versi terbit tidak dapat diubah). Data dokumen (nomor, judul, jenis, tahun) dapat diubah lewat tombol **Ubah** di daftar dokumen; isian nomor menampilkan contoh format sesuai jenis instrumen dan tahun dibatasi 4 digit.
+2. **Klasifikasi & silsilah** (panel kanan Korpus) — konfirmasi atau hapus label saran aturan; usulkan relasi *mengubah/mencabut/menggantikan* dengan memilih pasal penetap. Bila Peninjau Hukum meminta revisi (status *Analis sedang melakukan revisi*), perbaiki jenis relasi atau pasal penetap lalu klik **Ajukan ulang**. Analis tidak dapat menyetujui relasinya sendiri.
 3. **Perubahan regulasi** — klik *Bandingkan* untuk dokumen dengan dua versi terbit. Untuk tiap perubahan: pilih materialitas dan jenis, tulis alasan, **Simpan validasi**. Bila ragu secara hukum, **Eskalasi** ke Peninjau Hukum. Indikasi material dari sistem hanyalah petunjuk.
+4. **Sumber regulasi** — daftarkan sumber baru (otoritas/portal); sumber baru berlaku setelah disetujui Manajer Kepatuhan. Sumber dapat *Tangguhkan*, *Aktifkan kembali*, atau *Pensiunkan*.
+5. **Teks OCR** — untuk versi draf hasil pindai, bandingkan setiap pasal dengan *Lihat berkas asli*, lalu **Konfirmasi teks** atau **Koreksi teks** (baris yang terpotong PDF sudah digabung per paragraf/butir; teks baru berubah setelah *Simpan koreksi*).
+6. **Tarik versi & status dokumen** — versi terbit tidak dapat dihapus; gunakan *Tarik* (alasan wajib) yang berlaku setelah disetujui Manajer. Panel *Status dokumen* menampilkan status beserta dasarnya; *Ubah status (override)* wajib justifikasi.
 
 ## Pejabat Kepatuhan (`officer`)
 
@@ -29,13 +32,19 @@ Aturan umum: tombol yang tidak sesuai peran Anda tidak ditampilkan, dan server t
 
 ## Pemilik Bisnis/Kontrol (`owner`, `owner_it`, …)
 
-Hanya melihat temuan, tindakan, dan bukti milik sendiri.
-1. **Risiko & kontrol** — unggah bukti untuk kontrol yang Anda miliki.
+Hanya melihat temuan, tindakan, dan bukti milik sendiri. Halaman awal: **Kontrol saya** — ringkasan kontrol, bukti yang perlu diunggah, temuan terbuka, tindakan terlambat, serta daftar *Kewajiban saya*.
+1. **Kontrol saya** — unggah bukti untuk kontrol yang Anda miliki (*Kirim bukti untuk ditinjau*), dan isi **self-assessment** (apakah kontrol dirancang dan dijalankan sesuai kewajiban: Ya/Sebagian/Tidak; selain *Ya* wajib keterangan). Self-assessment menjadi masukan bagi Pejabat Kepatuhan, bukan sign-off.
 2. **Temuan** — pada tindakan Anda: *Mulai kerjakan*, unggah bukti penutupan, tunggu bukti diterima Pejabat, *Tandai selesai*; bila perlu *Perpanjang jatuh tempo* (alasan wajib, tanggal asli tetap tercatat). Setelah semua tindakan selesai: **Ajukan penutupan**.
 
 ## Peninjau Hukum (`legal`)
 
-Jawab eskalasi di **Perubahan regulasi** dan **Keberlakuan** dengan posisi hukum beserta sitasinya. Dapat membaca jejak audit.
+Peninjau Hukum memberi pendapat hukum, bukan keputusan. Peran ini tidak menilai materialitas, tidak memvalidasi kewajiban, dan tidak mengubah relasi (hak relasi: hanya baca).
+
+1. **Antrian hukum** (halaman awal setelah login) — semua eskalasi yang menunggu posisi hukum dari Perubahan regulasi, Keberlakuan, dan Kewajiban, ditambah relasi yang menunggu persetujuan Manajer. Klik **Buka** untuk menuju halamannya.
+2. **Jawab eskalasi** (status *Menunggu Peninjau Hukum*): tulis posisi hukum lalu pilih minimal satu pasal yang disitasi. Tanpa sitasi, jawaban ditolak. Setelah dikirim, objek kembali ke pembuatnya (Analis atau Pejabat Kepatuhan) untuk dilanjutkan.
+3. **Relasi dokumen** — dari Antrian hukum atau panel Relasi dokumen: pilih **Simpan catatan** (Manajer tetap dapat memutuskan) atau **Minta revisi** (catatan wajib; Manajer harus menunggu sampai Analis mengajukan ulang).
+4. Posisi hukum disimpan berversi (v1, v2, …) di tabel `compliance.legal_position` beserta versi pasal yang disitasi; nomor versinya tampil di samping tulisan *Posisi hukum*. Jawaban baru untuk objek yang sama menjadi versi berikutnya tanpa menghapus versi lama.
+5. Dapat membaca jejak audit.
 
 ## Manajer Kepatuhan (`manager`, `manager2`)
 
@@ -50,19 +59,35 @@ Pemberi persetujuan di enam titik kendali:
 | 5 | Penutupan temuan | Temuan → *Tutup temuan* / *Tolak penutupan* / *Terima risiko* / *Buka kembali* |
 | 6 | Penerbitan laporan | Laporan → *Terbitkan* / *Tarik laporan* |
 
+Selain enam titik kendali di atas, Manajer memutuskan **relasi dokumen** (Korpus atau Perubahan regulasi → panel Relasi dokumen): **Setujui** mengubah status dokumen target secara otomatis (mis. *Diubah*/*Dicabut*/*Dicabut sebagian*/*Digantikan*), **Tolak** wajib alasan dan tidak mengubah status. Selama status *Analis sedang melakukan revisi*, persetujuan belum dapat diberikan.
+
+Manajer juga menyetujui atau menolak **sumber regulasi** baru (Sumber regulasi → *Setujui*/*Tolak*) dan **permintaan tarik versi** dari Analis (Korpus & pasal → *Setujui penarikan*); pengaju tidak dapat memutuskan permintaannya sendiri.
+
 Pengembalian/penolakan selalu wajib alasan. Bila Anda pemilik tindakan atau pembuat objek, sistem menolak (gunakan `manager2`).
 
 ## Auditor Internal (`auditor`)
 
-Hanya-baca di seluruh aplikasi. **Jejak audit**: saring per jenis objek, aksi, atau aktor; klik baris untuk melihat status sebelum/sesudah; **Ekspor CSV**. Detail temuan menampilkan timeline audit dan keputusan maker-checker. Laporan lama tetap dapat dibuka (terbit = beku).
+Hanya-baca di seluruh aplikasi. **Ruang auditor** (Laporan & Audit) berisi ringkasan (event audit, persetujuan maker-checker, bukti, panggilan AI) dan empat tab:
+- **Ketertelusuran** — telusuri mundur dari butir laporan ke pasal sumber, atau maju dari pasal ke kewajiban, persetujuan, kontrol, asesmen, bukti, dan temuan.
+- **Bukti & Integritas** — saring bukti per status, lalu **Verifikasi hash** untuk menghitung ulang SHA-256 berkas tersimpan.
+- **Kelengkapan Jejak Audit** — **Jalankan pemeriksaan** untuk menguji bahwa setiap keputusan penting punya persetujuan, pemisahan tugas, dan event audit (termasuk kewajiban aktif yang pemiliknya nonaktif); hasilnya ikut tercatat di jejak audit.
+- **Tata Kelola & Log AI** — log eksekusi AI (templat, model, validasi skema, sitasi, keyakinan, tinjauan manusia); klik baris untuk melihat prompt & respons.
+
+**Ekspor jejak audit (CSV)** menyamarkan email dan nomor panjang. **Jejak audit** tetap dapat disaring per jenis objek, aksi, atau aktor. Laporan lama tetap dapat dibuka (terbit = beku).
 
 ## Eksekutif (`executive`)
 
-**Beranda**: postur kepatuhan sebagai kalimat (pembilang/penyebut), cakupan kontrol, temuan per tingkat, tenggat 30 hari, antrean tata kelola. Klik angka untuk menelusuri ke daftar di baliknya.
+**Beranda**: postur kepatuhan (kewajiban aktif, kontrol efektif, temuan terbuka, laporan terbit), temuan kritis & tinggi yang masih terbuka beserta pasal sumbernya, gap material (kewajiban tanpa kontrol), temuan per tingkat, dan tren bulanan (temuan baru vs asesmen efektif). Klik pasal untuk membaca teks sumbernya.
 
 ## Administrator Sistem (`admin`)
 
-**Administrasi**: ubah parameter runtime (wajib justifikasi; tercatat di audit), lihat pengguna & peran, metrik layanan. Administrator tidak dapat membuat atau menyetujui rekaman kepatuhan.
+**Administrasi**:
+- **Konfigurasi** — ubah parameter runtime (wajib justifikasi; tercatat di audit).
+- **Pengguna & penetapan peran** — tambah pengguna, centang satu atau lebih peran per akun (wajib justifikasi). Kombinasi yang melanggar pemisahan tugas ditolak (Administrator + peran pengambil keputusan; Auditor Internal + peran yang dapat menulis). **Nonaktifkan** akun melepaskan kepemilikan kontrol/temuan/tindakan dan mendaftarkannya untuk ditetapkan ulang; riwayat tetap utuh.
+- **Aturan taksonomi** — kelola aturan kata kunci → label (tema/populasi) yang dipakai untuk saran label; perubahan wajib justifikasi.
+- **Pemantauan job** — lihat antrean outbox dan **Jalankan pemrosesan outbox**.
+
+Administrator tidak dapat membuat atau menyetujui rekaman kepatuhan.
 
 ## Tanya regulasi (semua peran)
 
@@ -78,3 +103,5 @@ Ajukan pertanyaan; jawaban berupa kutipan pasal bersitasi. Bila korpus tidak mem
 | Perlu ditinjau | sumbernya berubah material atau profil berubah |
 | Risiko diterima | kesenjangan yang diterima, bukan diselesaikan |
 | Digantikan | ada versi/keputusan/laporan yang lebih baru; tetap dapat dibaca |
+| Menunggu Peninjau Hukum | dieskalasi ke Peninjau Hukum; belum dapat diajukan atau dipetakan |
+| Analis sedang melakukan revisi | relasi diminta direvisi oleh Peninjau Hukum; Manajer menunggu |

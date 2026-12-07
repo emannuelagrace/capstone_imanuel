@@ -17,7 +17,7 @@ Target: satu server lokal/universitas + satu lingkungan demo (asumsi A-07). Diuj
 cd /d/CapStone/rcip_new           # folder hasil ekstrak
 cp .env.example .env              # isi JWT_SECRET_KEY acak ≥ 32 karakter untuk server bersama
 docker compose up -d --build
-docker compose exec api alembic upgrade head      # migrasi 001 → 003
+docker compose exec api alembic upgrade head      # migrasi 001 → 018 (juga berjalan otomatis saat api menyala)
 ```
 
 Pilih salah satu jenis data:
@@ -36,15 +36,19 @@ Frontend:
 cd web && npm install && npm run dev      # http://localhost:5173  (API: http://localhost:8000/docs)
 ```
 
+Login akun demo: `analyst`, `officer`, `owner`, `legal`, `manager`, `auditor`, `executive`, `admin` — password = nama pengguna + `123` (mis. `analyst123`). Ganti seluruh password ini sebelum dipakai di luar lingkungan demo.
+
 ## 3. Memperbarui instalasi yang sudah berjalan (data dipertahankan)
 
 ```bash
-make backup   # atau: docker exec rcip_postgres pg_dump -U rcip -d rcip_db > rcip_backup.sql
+make backup   # atau: docker exec rcip_postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > 
+rcip_backup.sql
 # ganti kode dengan versi baru, pertahankan .env Anda
 docker compose up -d --build              # --build karena requirements/Dockerfile dapat berubah
 docker compose exec api alembic upgrade head
 docker compose restart api worker
 docker compose exec api python -m seed.validate     # cek invarian data lama
+docker compose exec api python -m seed.demo_passwords   # sekali saja: akun lama "demo1234" → nama pengguna + 123
 cd web && npm install && npm run dev
 ```
 
@@ -75,8 +79,8 @@ Parameter runtime (jendela remediasi, ambang keyakinan AI, SLA reviu, ukuran buk
 | Kesehatan | `curl http://localhost:8000/health` |
 | Metrik | `GET /api/v1/metrics` (login admin/auditor) atau halaman Administrasi |
 | Backup | `make backup` → berkas `.sql`; juga salin folder `storage/` (berkas bukti) |
-| Restore | DB kosong → `docker exec -i rcip_postgres psql -U rcip -d rcip_db < backup.sql` |
-| Test | `docker compose exec api pytest -q` (35+ test, termasuk generator & evaluasi AI) |
+| Restore | DB kosong → `docker exec -i rcip_postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backup.sql` |
+| Test | `docker compose exec api pytest -q` (183 test, termasuk generator & evaluasi AI; memakai database terpisah `rcip_test`) |
 | Evaluasi AI | `docker compose exec api python -m app.ai.evaluate` (perlu korpus sintetis) |
 | Regenerasi dokumentasi | `python -m app.api_docs` · `python -m seed.data_dictionary` |
 

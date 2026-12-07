@@ -33,7 +33,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import func, select
-from app.corpus.catalog import extract_year
+from app.corpus.catalog import extract_year, find_same_number, normalise_number
 from app.corpus.models import (Document, DocumentVersion, Provision, ProvisionVersion, RegulatorySource,
                                TaxonomyLabel)
 from app.platform.governance import audit
@@ -153,6 +153,7 @@ def _version_payload(db, dv: DocumentVersion, folder: Path, prev: dict) -> dict:
         "id": prev.get("id", str(dv.id)), "storage_key": prev.get("storage_key", dv.canonical_text_ref),
         "sha256": dv.sha256, "effective_date": str(dv.effective_date), "state": dv.state,
         "origin_url": dv.origin_url, "is_partial": dv.is_partial,
+        "retrieved_at": dv.retrieved_at.isoformat() if dv.retrieved_at else None,  # BR-RKM-002-1
         "extraction_method": dv.extraction_method, "ocr_pages": dv.ocr_pages or [],
         "file": fname if (folder / "berkas" / fname).exists() else None,
         "updated_at": _revision(db, dv),
@@ -357,6 +358,8 @@ def _import_version(db, doc: Document, folder: Path, v: dict, local: dict, stats
                              state="SEGMENTED_DRAFT", is_partial=v.get("is_partial", False),
                              extraction_method=v.get("extraction_method") or "TEXT_LAYER",
                              ocr_pages=v.get("ocr_pages") or [])
+        if v.get("retrieved_at"):
+            dv.retrieved_at = datetime.fromisoformat(v["retrieved_at"])
         db.add(dv)
         db.flush()
         _write_provisions(db, doc, dv, v["provisions"])
@@ -435,6 +438,8 @@ def _import_deleted_document(db, doc: Document, meta: dict, folder: Path, stats:
 def _import_document(db, folder: Path, stats: dict) -> None:
     meta = _read(folder / "dokumen.json")
     doc = db.scalar(select(Document).where(Document.canonical_number == meta["canonical_number"]))
+    if doc is None:  # nomor lama di folder (mis. "1 /POJK.04/2021") cocok dengan nomor kanonik di sini (migrasi 014)
+        doc = find_same_number(db, meta["canonical_number"])
 
     if meta.get("deleted_at"):
         if doc is not None:
@@ -445,7 +450,7 @@ def _import_document(db, folder: Path, stats: dict) -> None:
         doc = Document(
             id=_free_id(db, Document, meta.get("id")),
             source_id=_get_source(db, meta["source"]).id,
-            canonical_number=meta["canonical_number"],
+            canonical_number=normalise_number(meta["canonical_number"]),  # bentuk kanonik (FR-RKM-008)
             instrument_type=meta["instrument_type"],
             issuer=meta["issuer"],
             title_id=meta["title_id"],
@@ -541,9 +546,8 @@ def _import_document(db, folder: Path, stats: dict) -> None:
     if "PUBLISHED" in states:
         doc.status = "IN_FORCE"
     elif doc.status == "IN_FORCE":
-        doc.status = "DRAFT"
-
-
+        # pernah terbit lalu seluruh versinya ditarik → UNKNOWN (sama dengan penarikan di laptop asal)
+        doc.status = "UNKNOWN" if "WITHDRAWN" in states else "DRAFT"
 
 
 def import_all() -> dict:

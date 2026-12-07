@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 import uuid  # untuk object_id audit dokumen/versi yang dihapus
 
-from datetime import date
+from datetime import date, datetime, time, timezone
 from sqlalchemy import func, select  # func.count() untuk menghitung rujukan
 from sqlalchemy.exc import DBAPIError  # menangkap penolakan foreign key / trigger DB
 from sqlalchemy.orm import Session
@@ -17,8 +17,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.corpus import services
-from app.corpus.models import (ChangeSet, Document, DocumentVersion, Provision, ProvisionVersion, RegulatorySource,
-                               TaxonomyLabel)
+from app.corpus.models import (Change, ChangeSet, Document, DocumentVersion, Provision, ProvisionVersion, RegulatorySource,
+                               TaxonomyLabel, VersionWithdrawal)
 from app.corpus.sources import get_source, normalise_url, require_active, url_allowed
 from app.platform.auth import current_user
 from app.platform.governance import audit
@@ -119,9 +119,12 @@ def create_document(body: DocumentCreate, db: Session = Depends(get_db),
     if not number or not title:
         raise AppError(422, "VALIDATION_ERROR", "Nomor regulasi dan judul wajib diisi", {"field": "canonical_number"})
     _check_year(body.year)
-    # duplikat dicek pada bentuk yang sudah dirapikan dan tanpa beda huruf besar/kecil ("1 /POJK" = "1/pojk")
-    if any(catalog.normalise_number(n).lower() == number.lower() for n in db.scalars(select(Document.canonical_number))):
-        raise AppError(409, "DUPLICATE", "Nomor regulasi sudah terdaftar")
+    # FR-RKM-008 (c): nomor yang sama setelah dinormalisasi diblokir, dan dokumen yang sudah ada disebutkan
+    twin = catalog.find_same_number(db, number)
+    if twin:
+        raise AppError(409, "DUPLICATE", f"Nomor regulasi sudah terdaftar: {twin.canonical_number} — {twin.title_id}",
+                       {"existing_document_id": str(twin.id), "existing_document": twin.canonical_number,
+                        "existing_title": twin.title_id})
     if body.source_id:  # FR-RKM-001: dokumen terikat ke sumber terdaftar yang ACTIVE
         src = get_source(db, body.source_id)
     else:  # kompatibilitas lama (seed, tes): sumber dicari/dibuat dari kategori
@@ -147,6 +150,8 @@ def list_documents(db: Session = Depends(get_db),
     # Registri sumber + Document Version: dapat dibaca semua peran kecuali Pemilik Bisnis/Kontrol (yang memakai Pencarian korpus)
     out = []
     sources = {s.id: s for s in db.scalars(select(RegulatorySource))}
+    # permintaan tarik versi yang menunggu Manajer, per versi
+    pending_wd = {w.document_version_id: w for w in db.scalars(select(VersionWithdrawal).where(VersionWithdrawal.state == "PENDING"))}
     # urutkan dari dokumen yang paling baru didaftarkan; bila waktunya sama, urut nomor regulasi
     for d in db.scalars(select(Document).order_by(Document.created_at.desc(), Document.canonical_number)):
         vs = db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == d.id)
@@ -162,14 +167,23 @@ def list_documents(db: Session = Depends(get_db),
                     "year": d.year, "enacted_date": str(d.enacted_date) if d.enacted_date else None,
                     "promulgated_date": str(d.promulgated_date) if d.promulgated_date else None,
                     "gazette_ref": d.gazette_ref,
+                    # FR-RKM-008 (a): nomor yang tidak sesuai pola jenis instrumen diterima, tetapi ditandai
+                    "number_anomaly": catalog.number_anomaly(d.canonical_number, d.instrument_type),
+                                        # FR-RKM-010: dasar status (relasi / tanggal / override manual) beserta justifikasinya
+                    "status_basis": d.status_basis, "status_justification": d.status_justification,
+                    "transitional_note": d.transitional_note,
+                    "status_changed_at": d.status_changed_at.isoformat() if d.status_changed_at else None,
                     "source": {"id": str(src.id), "name": src.name, "status": src.status} if src else None,
                     "versions": [{"id": str(v.id), "version_number": v.version_number, "state": v.state,
                                   "effective_date": str(v.effective_date),
-                                  # [6a] cara teks versi diperoleh → UI menampilkan "teks via OCR"
+                                  # cara teks versi diperoleh → UI menampilkan "teks via OCR"
                                   "extraction_method": v.extraction_method,
                                   # provenans (FR-RKM-002): asal & berkas aslinya
                                   "origin_url": v.origin_url, "file_name": v.file_name,
-                                  "size_bytes": v.size_bytes, "has_file": object_exists(v.canonical_text_ref)} for v in vs]})
+                                  "size_bytes": v.size_bytes, "has_file": object_exists(v.canonical_text_ref),
+                                  "retrieved_at": v.retrieved_at.date().isoformat() if v.retrieved_at else None,
+                                  "withdrawal": _withdrawal_dto(pending_wd[v.id]) if v.id in pending_wd else None}
+                                 for v in vs]})
     return ResponseWrapper(data=out)
 
 
@@ -180,6 +194,7 @@ async def upload_version(
     file: UploadFile = File(...),
     effective_date: date = Form(...),
     origin_url: str = Form(...),  # FR-RKM-002: URL asal wajib, juga untuk unggahan manual
+    retrieved_at: Optional[date] = Form(None),  # BR-RKM-002-1: tanggal pengambilan wajib (dicek di bawah agar pesannya jelas)
     db: Session = Depends(get_db),
     user: AppUser = Depends(require("ingestion", "X"))  # Ingestion dokumen: X = Analis Regulasi, Administrator Sistem
 ):
@@ -190,6 +205,11 @@ async def upload_version(
         raise AppError(422, "ORIGIN_URL_REQUIRED", "URL asal wajib diisi, juga untuk unggahan manual",
                        {"field": "origin_url"})
     origin_url = normalise_url(origin_url)
+    if retrieved_at is None:
+        raise AppError(422, "RETRIEVED_AT_REQUIRED", "Tanggal pengambilan berkas wajib diisi (BR-RKM-002-1)",
+                       {"field": "retrieved_at"})
+    if retrieved_at > date.today():
+        raise AppError(422, "RETRIEVED_AT_FUTURE", "Tanggal pengambilan tidak boleh di masa depan", {"field": "retrieved_at"})
     source = db.get(RegulatorySource, doc.source_id)
     require_active(source)
 
@@ -266,9 +286,11 @@ async def upload_version(
         filename,
         data,
         effective_date,
-        origin_url,
-        key
+         origin_url,
+        key,
+        retrieved_at=datetime.combine(retrieved_at, time.min, tzinfo=timezone.utc)
     )
+
 
     # 6b. Provenans berkas (FR-RKM-002)
     dv.file_name, dv.mime_type, dv.size_bytes, dv.uploaded_by = filename, content_type, len(data), user.id
@@ -290,10 +312,10 @@ async def upload_version(
         "VERSION_INGESTED",
         "document_version",
         dv.id,
-        after={"provisions": n, "method": dv.extraction_method,  # [6b] catat juga cara teks diperoleh
+        after={"provisions": n, "method": dv.extraction_method,  # catat juga cara teks diperoleh
                "origin_url": origin_url, "file": filename, "sha256": digest, "size_bytes": len(data)}
     )
-    # [6b] FR-RKM-004: catat di jejak audit bahwa OCR dipakai dan di halaman mana
+    # FR-RKM-004: catat di jejak audit bahwa OCR dipakai dan di halaman mana
     if dv.ocr_pages:
         audit(db, user.id, "OCR_INVOKED", "document_version", dv.id, after={"pages": dv.ocr_pages})
 
@@ -307,7 +329,7 @@ async def upload_version(
             "version_number": dv.version_number,
             "provisions_created": n,
             "state": dv.state,
-            "extraction_method": dv.extraction_method,  # [6c] dipakai UI untuk menampilkan notifikasi OCR
+            "extraction_method": dv.extraction_method,  # dipakai UI untuk menampilkan notifikasi OCR
             "ocr_pages": dv.ocr_pages,
             # URL asal di luar awalan yang diizinkan sumber → diterima, tetapi UI memberi peringatan
             "origin_outside_source": not url_allowed(source, origin_url)
@@ -361,8 +383,11 @@ def update_document(doc_id: str, body: DocumentUpdate, db: Session = Depends(get
             DocumentVersion.document_id == doc.id, DocumentVersion.state.in_(("PUBLISHED", "WITHDRAWN"))))
         if frozen:
             raise AppError(409, "NUMBER_FROZEN", "Nomor regulasi tidak dapat diubah karena dokumen pernah terbit")
-        if db.scalar(select(Document.id).where(Document.canonical_number == new_number)):
-            raise AppError(409, "DUPLICATE", "Nomor regulasi sudah terdaftar")
+        twin = catalog.find_same_number(db, new_number, exclude_id=doc.id)
+        if twin:
+            raise AppError(409, "DUPLICATE", f"Nomor regulasi sudah terdaftar: {twin.canonical_number} — {twin.title_id}",
+                           {"existing_document_id": str(twin.id), "existing_document": twin.canonical_number,
+                            "existing_title": twin.title_id})
     for k, v in changes.items():
         setattr(doc, k, v)
         after = _doc_snapshot(doc)
@@ -386,7 +411,7 @@ def list_provisions(version_id: str, db: Session = Depends(get_db),
                                   "path": p.hierarchical_path, "text": pv.text,
                                   "confidence": float(pv.segmentation_confidence),
                                   "corrected_by_human": pv.corrected_by_human,
-                                  "low_confidence_text": pv.low_confidence_text  # [6d] true → badge "Teks OCR" di UI
+                                  "low_confidence_text": pv.low_confidence_text  # true → badge "Teks OCR" di UI
                                   } for pv, p in rows])
 
 
@@ -397,12 +422,13 @@ def correct_provision(pv_id: str, body: ProvisionCorrection, db: Session = Depen
     dv = db.get(DocumentVersion, pv.document_version_id)
     if dv.state not in (VersionState.SEGMENTED_DRAFT.value, VersionState.UNDER_CORRECTION.value):
         raise AppError(409, "VERSION_IMMUTABLE", "Versi yang sudah dipublikasikan tidak dapat diubah")
-    # [6e] validasi + koreksi sekaligus menghapus tanda OCR
+    # validasi + koreksi sekaligus menghapus tanda OCR
     if not body.text.strip():  # cegah pasal tersimpan kosong
         raise AppError(422, "EMPTY_TEXT", "Teks pasal tidak boleh kosong")
     before = {"text": pv.text, "low_confidence_text": pv.low_confidence_text}  # nilai lama untuk jejak audit
     # koreksi manual sekaligus menandai teks OCR sudah diperiksa analis
     pv.text, pv.corrected_by_human, pv.low_confidence_text = body.text, True, False
+    pv.segmentation_confidence = 1.0  # FR-RKM-006 BR-3: koreksi manusia → keyakinan 1.0
     dv.state = VersionState.UNDER_CORRECTION.value  # versi berstatus "sedang dikoreksi" (masih draf)
     audit(db, user.id, "PROVISION_CORRECTED", "provision_version", pv.id, before=before, after={"text": body.text})
     db.commit()
@@ -410,7 +436,7 @@ def correct_provision(pv_id: str, body: ProvisionCorrection, db: Session = Depen
     return ResponseWrapper(data={"id": str(pv.id)})
 
 
-# [6e] ENDPOINT BARU: tombol "Konfirmasi teks" di UI memanggil endpoint ini (khusus Analis)
+# Tombol "Konfirmasi teks" di UI memanggil endpoint ini (khusus Analis)
 @router.post("/api/v1/corpus/provision-versions/{pv_id}/confirm-text", response_model=ResponseWrapper[dict])
 def confirm_text(pv_id: str, db: Session = Depends(get_db),
                  user: AppUser = Depends(require("provision_correction", "U"))):
@@ -437,10 +463,16 @@ def publish(version_id: str, db: Session = Depends(get_db),
     dv = _get(db, DocumentVersion, version_id)
     services.publish_version(db, dv)
     audit(db, user.id, "VERSION_PUBLISHED", "document_version", dv.id)
+    cs = services.auto_changeset(db, dv)  # FR-RCI-001: perbandingan otomatis dengan versi terbit sebelumnya
+    if cs:
+        cs.created_by, cs.trigger_type = user.id, "NEW_VERSION_PUBLISHED"
+        audit(db, user.id, "CHANGESET_CREATED", "change_set", cs.id, after={"trigger": "NEW_VERSION_PUBLISHED"})
+        if not db.scalar(select(func.count()).select_from(Change).where(Change.change_set_id == cs.id)):
+            audit(db, user.id, "CHANGESET_CLOSED_NO_CHANGE", "change_set", cs.id)  # FR-RCI-001 (a)
     db.commit()
     _share(db, dv.document_id)  # status terbit ikut dibagikan ke tim
-    return ResponseWrapper(data={"version_id": str(dv.id), "state": dv.state})
-
+    return ResponseWrapper(data={"version_id": str(dv.id), "state": dv.state,
+                                 "change_set_id": str(cs.id) if cs else None})
 
 @router.get("/api/v1/corpus/search", response_model=ResponseWrapper[list])
 def search(q: str, limit: int = Query(10, ge=1, le=50), instrument_type: Optional[str] = None,
@@ -496,6 +528,28 @@ def update_version(version_id: str, body: VersionUpdate, db: Session = Depends(g
         _share(db, dv.document_id)
     return ResponseWrapper(data={"version_id": str(dv.id), "effective_date": str(dv.effective_date)})
 
+class OriginUrlIn(BaseModel):
+    origin_url: str
+
+
+@router.patch("/api/v1/corpus/versions/{version_id}/origin-url", response_model=ResponseWrapper[dict])
+def fill_origin_url(version_id: str, body: OriginUrlIn, db: Session = Depends(get_db),
+                    user: AppUser = Depends(require("ingestion", "C"))):  # sama dengan hak unggah versi: Analis
+    """Lengkapi URL asal versi lama yang belum tercatat. Sekali terisi URL http(s), URL dikunci."""
+    dv = _get(db, DocumentVersion, version_id)
+    current = (dv.origin_url or "").strip()
+    if current.lower().startswith(("http://", "https://")):
+        raise AppError(409, "ORIGIN_URL_LOCKED", "URL asal sudah tercatat dan tidak dapat diubah")
+    url = normalise_url(body.origin_url)  # 422 INVALID_URL bila bukan http(s)
+    doc = _get(db, Document, str(dv.document_id))
+    source = get_source(db, str(doc.source_id))
+    dv.origin_url = url
+    audit(db, user.id, "VERSION_ORIGIN_URL_FILLED", "document_version", dv.id,
+          before={"origin_url": current or None}, after={"origin_url": url})
+    db.commit()
+    _share(db, dv.document_id)
+    return ResponseWrapper(data={"version_id": str(dv.id), "origin_url": url,
+                                 "origin_outside_source": not url_allowed(source, url)})
 
 @router.post("/api/v1/corpus/changes", response_model=ResponseWrapper[dict])
 def compute(body: ChangeRequest, db: Session = Depends(get_db),
@@ -511,6 +565,8 @@ def compute(body: ChangeRequest, db: Session = Depends(get_db),
     cs, changes = services.compute_changes(db, base, new)
     cs.created_by = user.id
     audit(db, user.id, "CHANGESET_COMPUTED", "change_set", cs.id, after={"changes": len(changes)})
+    if not changes:  # FR-RCI-001 (a): versi identik → ChangeSet tetap tercatat dan langsung ditutup NO_CHANGE
+        audit(db, user.id, "CHANGESET_CLOSED_NO_CHANGE", "change_set", cs.id)
     prov = {p.id: p for p in db.scalars(select(Provision).where(Provision.document_id == base.document_id))}
     out = [{"id": str(c.id), "review_state": c.review_state or "DETECTED", "provision": prov[c.provision_id].number_label, "change_type": c.change_type,
             "similarity": float(c.similarity or 0), "is_material": c.is_material, "diff_html": c.diff_html}
@@ -586,33 +642,168 @@ def delete_version(version_id: str, db: Session = Depends(get_db),
     _share(db, snapshot["document_id"])  # penanda hapus agar laptop lain ikut menghapus draf ini
     return ResponseWrapper(data={"deleted_version_id": version_id, "provisions_deleted": n})
 
+def _withdrawal_dto(w: VersionWithdrawal, names: dict | None = None) -> dict:
+    names = names or {}
+    return {"id": str(w.id), "version_id": str(w.document_version_id), "state": w.state, "reason": w.reason,
+            "requested_by_id": str(w.requested_by), "requested_by": names.get(str(w.requested_by)),
+            "requested_at": w.requested_at.isoformat() if w.requested_at else None,
+            "decided_by": names.get(str(w.decided_by)) if w.decided_by else None,
+            "decided_at": w.decided_at.isoformat() if w.decided_at else None,
+            "decision_reason": w.decision_reason, "impact": w.impact or {}}
+
+
+def _flag_downstream_of_withdrawn(db: Session, dv: DocumentVersion, actor_id) -> dict:
+    """TRD CF-01 / §8.6 VERSION_WITHDRAWN: objek yang menyitasi versi yang ditarik DITANDAI untuk ditinjau,
+    tidak dihapus dan tidak disunting. Kewajiban & keputusan keberlakuan → REVIEW_REQUIRED."""
+    from app.compliance.models import ApplicabilityDecision, Obligation
+    pv_ids = select(ProvisionVersion.id).where(ProvisionVersion.document_version_id == dv.id)
+    impact = {"obligations": [], "applicability_decisions": []}
+    for ob in db.scalars(select(Obligation).where(Obligation.primary_citation_id.in_(pv_ids),
+                                                  Obligation.state.notin_(("RETIRED", "SUPERSEDED", "REVIEW_REQUIRED")))):
+        audit(db, actor_id, "OBLIGATION_REVIEW_REQUIRED", "obligation", ob.id,
+              before={"state": ob.state}, after={"state": "REVIEW_REQUIRED", "withdrawn_version_id": str(dv.id)})
+        ob.state = "REVIEW_REQUIRED"
+        impact["obligations"].append(str(ob.id))
+    for d in db.scalars(select(ApplicabilityDecision).where(ApplicabilityDecision.target_version_id == dv.id,
+                                                            ApplicabilityDecision.state == "APPROVED")):
+        d.state = "REVIEW_REQUIRED"
+        audit(db, actor_id, "APPLICABILITY_REVIEW_REQUIRED", "applicability_decision", d.id,
+              after={"withdrawn_version_id": str(dv.id)})
+        impact["applicability_decisions"].append(str(d.id))
+    return impact
 
 @router.post("/api/v1/corpus/versions/{version_id}/withdraw", response_model=ResponseWrapper[dict])
 def withdraw_version(version_id: str, body: WithdrawRequest, db: Session = Depends(get_db),
                      user: AppUser = Depends(require("doc_status", "U"))):  # Perubahan status dokumen: U = Analis
-    """Versi terbit ditarik (WITHDRAWN), bukan dihapus: tidak lagi dipakai pencarian/copilot/ekstraksi,
-    tetapi teks dan jejaknya tetap tersimpan. Diblokir bila masih ada kewajiban yang menyitasinya."""
+    """FRD transisi PUBLISHED → WITHDRAWN: Analis MENGAJUKAN penarikan (alasan wajib); versi baru ditarik setelah
+    Manajer Kepatuhan menyetujui. Teks tidak berubah; objek hilir ditandai saat disetujui (TRD CF-01)."""
     dv = _get(db, DocumentVersion, version_id)
     if dv.state != VersionState.PUBLISHED.value:
         raise AppError(409, "INVALID_STATE", f"Hanya versi terbit yang dapat ditarik (status sekarang {dv.state})")
     if not body.reason.strip():
         raise AppError(422, "REASON_REQUIRED", "Alasan penarikan wajib diisi", {"field": "reason"})
-    # kewajiban yang menyitasi versi ini akan kehilangan dasar → tolak
-    refs = _version_refs(db, dv)
-    _block_if_referenced({"kewajiban": refs["kewajiban"]}, f"Versi {dv.version_number}")
-    # trigger DB hanya mengizinkan PUBLISHED → WITHDRAWN (teks pasal tidak berubah)
-    dv.state = VersionState.WITHDRAWN.value
+    if db.scalar(select(VersionWithdrawal.id).where(VersionWithdrawal.document_version_id == dv.id,
+                                                    VersionWithdrawal.state == "PENDING")):
+        raise AppError(409, "WITHDRAWAL_PENDING", "Penarikan versi ini sudah diajukan dan menunggu Manajer Kepatuhan")
+    w = VersionWithdrawal(document_version_id=dv.id, reason=body.reason.strip(), requested_by=user.id)
+    db.add(w)
     db.flush()
-    doc = db.get(Document, dv.document_id)
-    if not db.scalar(select(DocumentVersion.id).where(DocumentVersion.document_id == doc.id,
-                                                      DocumentVersion.state == VersionState.PUBLISHED.value).limit(1)):
-        doc.status = "DRAFT"  # tidak ada lagi versi berlaku di korpus
-    audit(db, user.id, "VERSION_WITHDRAWN", "document_version", dv.id,
-          before={"state": "PUBLISHED"}, after={"state": dv.state, "reason": body.reason.strip()})
+    audit(db, user.id, "VERSION_WITHDRAWAL_REQUESTED", "document_version", dv.id,
+          after={"withdrawal_id": str(w.id), "reason": w.reason, "references": _version_refs(db, dv)})
     db.commit()
-    _share(db, dv.document_id)  # penarikan ikut dibagikan ke tim
-    return ResponseWrapper(data={"version_id": str(dv.id), "state": dv.state, "document_status": doc.status})
+    return ResponseWrapper(data={"version_id": str(dv.id), "state": dv.state, "withdrawal": _withdrawal_dto(w)})
 
+
+@router.get("/api/v1/corpus/withdrawals", response_model=ResponseWrapper[list])
+def list_withdrawals(state: Optional[str] = None, db: Session = Depends(get_db),
+                     user: AppUser = Depends(require("doc_status", "R"))):
+    """Daftar permintaan tarik versi (bawaan semua; ?state=PENDING untuk antrian Manajer)."""
+    from app.compliance.common import user_names
+    names = user_names(db)
+    q = select(VersionWithdrawal).order_by(VersionWithdrawal.requested_at.desc())
+    if state:
+        q = q.where(VersionWithdrawal.state == state)
+    out = []
+    for w in db.scalars(q):
+        dv = db.get(DocumentVersion, w.document_version_id)
+        doc = db.get(Document, dv.document_id)
+        out.append({**_withdrawal_dto(w, names), "document_id": str(doc.id), "document": doc.canonical_number,
+                    "title": doc.title_id, "version_number": dv.version_number, "references": _version_refs(db, dv)})
+    return ResponseWrapper(data=out)
+
+
+class WithdrawalDecision(BaseModel):
+    outcome: str            # APPROVED | REJECTED
+    reason: Optional[str] = None
+
+
+@router.post("/api/v1/corpus/withdrawals/{wid}/decision", response_model=ResponseWrapper[dict])
+def decide_withdrawal(wid: str, body: WithdrawalDecision, db: Session = Depends(get_db),
+                      user: AppUser = Depends(require("doc_status", "A"))):  # A = Manajer Kepatuhan
+    """Manajer Kepatuhan memutuskan penarikan (maker-checker: bukan pengaju). Disetujui → versi WITHDRAWN dan
+    objek hilir ditandai REVIEW_REQUIRED; ditolak → alasan wajib, versi tetap terbit."""
+    from app.platform.governance import enforce_maker_checker
+    w = _get(db, VersionWithdrawal, wid)
+    if w.state != "PENDING":
+        raise AppError(409, "INVALID_STATE", f"Permintaan penarikan berstatus {w.state}")
+    if body.outcome not in ("APPROVED", "REJECTED"):
+        raise AppError(422, "BAD_OUTCOME", "outcome harus APPROVED atau REJECTED")
+    if body.outcome == "REJECTED" and not (body.reason or "").strip():
+        raise AppError(422, "REASON_REQUIRED", "Alasan penolakan wajib diisi", {"field": "reason"})
+    enforce_maker_checker(user.id, w.requested_by)
+    dv = db.get(DocumentVersion, w.document_version_id)
+    w.decided_by, w.decided_at, w.decision_reason = user.id, datetime.now(timezone.utc), (body.reason or "").strip() or None
+    doc = db.get(Document, dv.document_id)
+    if body.outcome == "REJECTED":
+        w.state = "REJECTED"
+        audit(db, user.id, "VERSION_WITHDRAWAL_REJECTED", "document_version", dv.id,
+              after={"withdrawal_id": str(w.id), "reason": w.decision_reason})
+    else:
+        if dv.state != VersionState.PUBLISHED.value:
+            raise AppError(409, "INVALID_STATE", f"Versi berstatus {dv.state}")
+        w.state = "APPROVED"
+        # trigger DB hanya mengizinkan PUBLISHED → WITHDRAWN (teks pasal tidak berubah)
+        dv.state = VersionState.WITHDRAWN.value
+        db.flush()
+        w.impact = _flag_downstream_of_withdrawn(db, dv, user.id)
+        if not db.scalar(select(DocumentVersion.id).where(DocumentVersion.document_id == doc.id,
+                                                          DocumentVersion.state == VersionState.PUBLISHED.value).limit(1)):
+            # FRD §5.4: DRAFT berarti belum pernah terbit. Dokumen yang pernah terbit lalu seluruh versi
+            # terbitnya ditarik → UNKNOWN (RKR-19, BR-RKM-010-2: tidak dapat disitasi dalam laporan yang diterbitkan)
+            before_status = doc.status
+            doc.status = "UNKNOWN"
+            doc.status_basis, doc.status_justification, doc.transitional_note = None, None, None
+            doc.status_changed_by, doc.status_changed_at = user.id, datetime.now(timezone.utc)
+            audit(db, user.id, "DOCUMENT_STATUS_CHANGED", "document", doc.id, before={"status": before_status},
+                  after={"status": "UNKNOWN", "reason": "Seluruh versi terbit telah ditarik"})
+        audit(db, user.id, "VERSION_WITHDRAWN", "document_version", dv.id,
+              before={"state": "PUBLISHED"}, after={"state": dv.state, "reason": w.reason,
+                                                   "requested_by": str(w.requested_by), "impact": w.impact})
+    db.commit()
+    if body.outcome == "APPROVED":
+        _share(db, dv.document_id)  # penarikan ikut dibagikan ke tim
+    return ResponseWrapper(data={"withdrawal": _withdrawal_dto(w), "version_id": str(dv.id), "state": dv.state,
+                                 "document_status": doc.status})
+
+class StatusOverrideIn(BaseModel):
+    status: str
+    justification: str = ""
+    transitional_note: Optional[str] = None
+
+
+# FR-RKM-010 (b): status yang boleh ditetapkan manual (DRAFT tidak: itu turunan dari belum adanya versi terbit)
+OVERRIDABLE_STATUSES = {"IN_FORCE", "NOT_YET_IN_FORCE", "AMENDED", "PARTIALLY_REVOKED", "REVOKED", "SUPERSEDED",
+                        "SUPERSEDED_WITH_TRANSITION", "UNKNOWN"}
+
+
+@router.post("/api/v1/corpus/documents/{doc_id}/status", response_model=ResponseWrapper[dict])
+def override_status(doc_id: str, body: StatusOverrideIn, db: Session = Depends(get_db),
+                    user: AppUser = Depends(require("doc_status", "U"))):  # Perubahan status dokumen: U = Analis
+    """FR-RKM-010 (b): Analis menetapkan status berbeda dari usulan sistem dengan justifikasi wajib.
+    Dicatat sebagai MANUAL_OVERRIDE (audit STATUS_OVERRIDE_RECORDED) sehingga terbedakan dari status turunan."""
+    doc = _get(db, Document, doc_id)
+    if body.status not in OVERRIDABLE_STATUSES:
+        raise AppError(422, "INVALID_STATUS", f"Status {body.status} tidak dapat ditetapkan secara manual")
+    if not db.scalar(select(func.count()).select_from(DocumentVersion).where(
+            DocumentVersion.document_id == doc.id, DocumentVersion.state == VersionState.PUBLISHED.value)):
+        raise AppError(409, "NO_PUBLISHED_VERSION", "Status hanya dapat ditetapkan untuk dokumen yang memiliki versi terbit")
+    justification = (body.justification or "").strip()
+    if not justification:
+        raise AppError(422, "JUSTIFICATION_REQUIRED", "Override status wajib disertai justifikasi (BR-RKM-010-1)")
+    note = (body.transitional_note or "").strip() or None
+    if body.status == "SUPERSEDED_WITH_TRANSITION" and not note:
+        raise AppError(422, "TRANSITION_NOTE_REQUIRED", "SUPERSEDED_WITH_TRANSITION wajib disertai catatan transisi (BR-RKM-010-3)")
+    if body.status == doc.status:
+        raise AppError(409, "STATUS_UNCHANGED", f"Status dokumen sudah {doc.status}")
+    before = {"status": doc.status, "basis": doc.status_basis}
+    doc.status, doc.status_basis, doc.status_justification = body.status, "MANUAL_OVERRIDE", justification
+    doc.transitional_note = note if body.status == "SUPERSEDED_WITH_TRANSITION" else None
+    doc.status_changed_by, doc.status_changed_at = user.id, datetime.now(timezone.utc)
+    audit(db, user.id, "STATUS_OVERRIDE_RECORDED", "document", doc.id, before=before,
+          after={"status": doc.status, "basis": "MANUAL_OVERRIDE", "justification": justification,
+                 "transitional_note": doc.transitional_note})
+    db.commit()
+    return ResponseWrapper(data={"id": str(doc.id), "status": doc.status, "status_basis": doc.status_basis})
 
 @router.delete("/api/v1/corpus/documents/{doc_id}", response_model=ResponseWrapper[dict])
 def delete_document(doc_id: str, db: Session = Depends(get_db),

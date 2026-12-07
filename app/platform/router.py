@@ -52,12 +52,16 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
         recent.append(now_ts)
         _failed[key] = recent
         count_event("login_failed")
-        db.add(AuditEvent(actor_type="SYSTEM", action="LOGIN_FAILED", object_type="auth",
+        db.add(AuditEvent(actor_type="SYSTEM", action="LOGIN_FAILURE", object_type="auth",  # nama event sesuai FRD FR-GOV-001
                           after_state={"username": body.username[:64]}, correlation_id=uuid.uuid4()))
         db.commit()
         raise AppError(401, "BAD_CREDENTIALS", "Username atau password salah")
     _failed.pop(key, None)
     count_event("login_success")
+    # FR-GOV-001 BR-2: login yang berhasil juga diaudit (bukan hanya yang gagal)
+    db.add(AuditEvent(actor_type="USER", actor_id=user.id, action="LOGIN_SUCCESS", object_type="auth",
+                      object_id=user.id, correlation_id=uuid.uuid4()))
+    db.commit()
     roles = user.roles or [user.role]
     return ResponseWrapper(data={"access_token": create_token(user), "role": user.role, "roles": roles,
                                  "username": user.username, "user_id": str(user.id)})
@@ -144,17 +148,28 @@ def _active_admins(db: Session) -> int:
     return sum(AppRole.SYSTEM_ADMINISTRATOR.value in (u.roles or [u.role]) for u in users)
 
 
+# Kewajiban berstatus ini wajib punya pemilik (CHECK ck_active_needs_owner di database)
+_OWNER_REQUIRED_STATES = ("ACTIVE", "PENDING_APPROVAL")
+
+
 def _orphaned_assignments(db: Session, uid) -> list[dict]:
-    """Objek yang kehilangan pemilik tetap tersimpan; ID dicatat agar dapat dialihkan secara administratif."""
+    """FR-GOV-002 (a) + krit. 3: setiap objek milik pengguna yang dinonaktifkan didaftar sebagai yatim.
+    Pemiliknya dikosongkan, KECUALI kewajiban ACTIVE/PENDING_APPROVAL yang menurut database wajib berpemilik:
+    pemiliknya dipertahankan dan objek ditandai needs_reassignment agar dialihkan secara administratif."""
     from app.compliance.models import Obligation, Control, Finding, RemediationAction
     found = []
     for model, field, label in ((Obligation, Obligation.owner_id, "obligation"),
                                 (Control, Control.owner_id, "control"),
                                 (Finding, Finding.owner_id, "finding"),
                                 (RemediationAction, RemediationAction.owner_id, "remediation_action")):
-        for oid in db.scalars(select(model.id).where(field == uid)).all():
-            found.append({"object_type": label, "object_id": str(oid)})
-        db.query(model).filter(field == uid).update({"owner_id": None}, synchronize_session=False)
+        keep = model is Obligation
+        for obj in db.scalars(select(model).where(field == uid)).all():
+            must_keep = keep and obj.state in _OWNER_REQUIRED_STATES
+            found.append({"object_type": label, "object_id": str(obj.id), "owner_cleared": not must_keep,
+                          "needs_reassignment": True})
+            if not must_keep:
+                obj.owner_id = None
+    db.flush()
     return found
 
 

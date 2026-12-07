@@ -50,6 +50,15 @@ class ExtractIn(BaseModel):
     provision_version_id: str
     profile_id: Optional[str] = None
 
+class ManualObligationIn(BaseModel):
+    """FR-AOM-004 (d): jalur manual (tanpa AI) — selalu tersedia, terutama saat layanan AI tidak tersedia."""
+    provision_version_id: str
+    profile_id: Optional[str] = None
+    plain_language_summary: str = ""
+    required_actions: list[str] = []
+    frequency: Optional[str] = None
+    deadline_expression: Optional[str] = None
+    required_evidence: Optional[str] = None
 
 class ValidateIn(BaseModel):
     owner_id: str
@@ -105,7 +114,7 @@ def extract(body: ExtractIn, db: Session = Depends(get_db),
     dv = db.get(DocumentVersion, pv.document_version_id)
     if dv.state != "PUBLISHED":
         raise AppError(409, "VERSION_NOT_PUBLISHED", "Ekstraksi hanya untuk versi yang sudah terbit")
-    # [7] FR-RKM-004 lapis kedua: AI tidak boleh menyusun kewajiban dari teks OCR yang belum diperiksa
+    # FR-RKM-004 lapis kedua: AI tidak boleh menyusun kewajiban dari teks OCR yang belum diperiksa
     # (normalnya tidak terjadi karena publikasi sudah diblokir; ini pengaman tambahan)
     if pv.low_confidence_text:
         raise AppError(422, "LOW_CONFIDENCE_TEXT_BLOCKED", "Teks pasal hasil OCR belum dikonfirmasi analis")
@@ -123,7 +132,10 @@ def extract(body: ExtractIn, db: Session = Depends(get_db),
     try:
         res = gateway.extract_obligations(db, pv.text)
     except gateway.AIUnavailableException as e:
-        raise AppError(503, "AI_UNAVAILABLE", f"AI tidak tersedia, gunakan jalur manual: {e}")
+        # FR-AOM-004: kejadian AI tidak tersedia dicatat di jejak audit; Pejabat diarahkan ke jalur manual
+        audit(db, user.id, "AI_SERVICE_UNAVAILABLE", "provision_version", pv.id, after={"error": str(e)[:200]})
+        db.commit()
+        raise AppError(503, "AI_UNAVAILABLE", f"AI tidak tersedia, gunakan jalur manual (tombol Susun manual): {e}")
     if not res.schema_valid:
         db.commit()
         raise AppError(422, "AI_SCHEMA_VIOLATION", "Keluaran AI tidak sesuai skema")
@@ -147,6 +159,39 @@ def extract(body: ExtractIn, db: Session = Depends(get_db),
     db.commit()
     return ResponseWrapper(data={"obligation_ids": created, "model": res.model_id, "ai_label": "AI_DRAFT"})
 
+@router.post("/obligations/manual", response_model=ResponseWrapper[dict])
+def create_manual_obligation(body: ManualObligationIn, db: Session = Depends(get_db),
+                             user: AppUser = Depends(require("obligation", "C", only=[AppRole.COMPLIANCE_OFFICER]))):
+    """FR-AOM-004 (d) & krit. 5: Pejabat Kepatuhan menyusun kewajiban sendiri (tanpa AI), lalu kewajiban itu
+    melewati jalur validasi penuh (Validasi → Persetujuan Manajer). Syaratnya sama dengan ekstraksi AI."""
+    pv = _get(db, ProvisionVersion, body.provision_version_id)
+    dv = db.get(DocumentVersion, pv.document_version_id)
+    if dv.state != "PUBLISHED":
+        raise AppError(409, "VERSION_NOT_PUBLISHED", "Kewajiban hanya dapat disusun dari versi yang sudah terbit")
+    if pv.low_confidence_text:
+        raise AppError(422, "LOW_CONFIDENCE_TEXT_BLOCKED", "Teks pasal hasil OCR belum dikonfirmasi analis")
+    from app.compliance.applicability import _profile, approved_decision_for
+    decision = approved_decision_for(db, dv.id, _profile(db, body.profile_id).id)
+    if decision is None or decision.decision_value not in (ApplicabilityValue.APPLICABLE.value,
+                                                          ApplicabilityValue.PARTIALLY_APPLICABLE.value):
+        raise AppError(409, "APPLICABILITY_NOT_APPROVED",
+                       "Belum ada keputusan keberlakuan yang DISETUJUI (berlaku/berlaku sebagian) untuk versi ini")
+    if (decision.decision_value == ApplicabilityValue.PARTIALLY_APPLICABLE.value
+            and str(pv.id) not in (decision.scope_provision_version_ids or [])):
+        raise AppError(409, "OUT_OF_APPLICABILITY_SCOPE", "Ketentuan ini tidak termasuk daftar ketentuan yang berlaku")
+    summary = require_text(body.plain_language_summary, "plain_language_summary", "SUMMARY_REQUIRED")
+    ob = Obligation(applicability_decision_id=decision.id, primary_citation_id=pv.id, original_text=pv.text,
+                    plain_language_summary=summary,
+                    required_actions=[a.strip() for a in body.required_actions if a and a.strip()],
+                    frequency=(body.frequency or "").strip() or None,
+                    deadline_expression=(body.deadline_expression or "").strip() or None,
+                    required_evidence=(body.required_evidence or "").strip() or None,
+                    derived_from_ai=False, state=ObligationState.IN_VALIDATION.value)
+    db.add(ob)
+    db.flush()
+    audit(db, user.id, "OBLIGATION_MANUAL_CREATED", "obligation", ob.id, after={"state": ob.state, "derived_from_ai": False})
+    db.commit()
+    return ResponseWrapper(data={"id": str(ob.id), "state": ob.state, "derived_from_ai": False})
 
 @router.get("/obligations", response_model=ResponseWrapper[list])
 def list_obligations(db: Session = Depends(get_db), user: AppUser = Depends(require("obligation", "R"))):
@@ -187,7 +232,7 @@ def _ai_meta(db: Session, call_id):
 
 @router.post("/obligations/{ob_id}/reopen", response_model=ResponseWrapper[dict])
 def reopen_obligation(ob_id: str, body: ReopenIn, db: Session = Depends(get_db),
-                      user: AppUser = Depends(require("obligation", "U"))):
+                        user: AppUser = Depends(require("obligation", "U", only=[AppRole.COMPLIANCE_OFFICER]))):
     """W8: REVIEW_REQUIRED → IN_VALIDATION. Opsional: arahkan sitasi ke ketentuan yang sama pada versi terbit terbaru."""
     ob = _get(db, Obligation, ob_id)
     if ob.state != ObligationState.REVIEW_REQUIRED.value:
@@ -224,10 +269,15 @@ def validate(ob_id: str, body: ValidateIn, db: Session = Depends(get_db),
     if ob.low_confidence:
         ob.low_confidence_reviewed_by = user.id
     before = {"state": ob.state}
-    if body.plain_language_summary:
-        ob.plain_language_summary = body.plain_language_summary
+    after_extra = {}
+    new_summary = (body.plain_language_summary or "").strip()
+    if new_summary and new_summary != (ob.plain_language_summary or "").strip():
+        # human override: ringkasan draf AI disunting Pejabat → nilai sebelum & sesudah tercatat di jejak audit
+        before["plain_language_summary"] = ob.plain_language_summary
+        ob.plain_language_summary = new_summary
+        after_extra = {"plain_language_summary": new_summary, "summary_edited_by_human": True}
     ob.owner_id, ob.validator_id, ob.state = body.owner_id, user.id, ObligationState.PENDING_APPROVAL.value
-    audit(db, user.id, "OBLIGATION_VALIDATED", "obligation", ob.id, before=before, after={"state": ob.state})
+    audit(db, user.id, "OBLIGATION_VALIDATED", "obligation", ob.id, before=before, after={"state": ob.state, **after_extra})
     db.commit()
     return ResponseWrapper(data={"id": str(ob.id), "state": ob.state})
 
@@ -268,6 +318,40 @@ def legal_answer_obligation(ob_id: str, body: LegalAnswerIn, db: Session = Depen
                  "citation_provision_version_ids": body.citation_provision_version_ids})    
     db.commit()
     return ResponseWrapper(data={"id": str(ob.id), "state": ob.state})
+
+@router.get("/legal-queue", response_model=ResponseWrapper[dict])
+def legal_queue(db: Session = Depends(get_db),
+                user: AppUser = Depends(require("change_review", "R", only=[AppRole.LEGAL_REVIEWER]))):
+    """Antrian Peninjau Hukum: semua eskalasi yang menunggu posisi hukum, dikumpulkan di satu tempat
+    (tinjauan perubahan ESCALATED, keputusan keberlakuan PENDING_LEGAL, kewajiban PENDING_LEGAL)."""
+    from app.compliance.models import ApplicabilityDecision
+    from app.corpus.models import Change, ChangeSet
+    docs = {d.id: d.canonical_number for d in db.scalars(select(Document))}
+    changes = []
+    for c, label, cs in db.execute(select(Change, Provision.number_label, ChangeSet)
+                                   .join(Provision, Provision.id == Change.provision_id)
+                                   .join(ChangeSet, ChangeSet.id == Change.change_set_id)
+                                   .where(Change.review_state == "ESCALATED")).all():
+        bv, nv = db.get(DocumentVersion, cs.base_version_id), db.get(DocumentVersion, cs.new_version_id)
+        changes.append({"id": str(c.id), "change_set_id": str(cs.id), "document": docs.get(nv.document_id),
+                        "versions": f"v{bv.version_number} → v{nv.version_number}", "provision": label,
+                        "question": c.legal_question})
+    applicability = []
+    for d in db.scalars(select(ApplicabilityDecision).where(ApplicabilityDecision.state == "PENDING_LEGAL")):
+        dv = db.get(DocumentVersion, d.target_version_id)
+        applicability.append({"id": str(d.id), "document": docs.get(dv.document_id),
+                              "version_number": dv.version_number, "question": d.legal_question})
+    obligations = []
+    for o, p, doc in db.execute(select(Obligation, Provision, Document)
+                                .join(ProvisionVersion, ProvisionVersion.id == Obligation.primary_citation_id)
+                                .join(Provision, Provision.id == ProvisionVersion.provision_id)
+                                .join(DocumentVersion, DocumentVersion.id == ProvisionVersion.document_version_id)
+                                .join(Document, Document.id == DocumentVersion.document_id)
+                                .where(Obligation.state == ObligationState.PENDING_LEGAL.value)).all():
+        obligations.append({"id": str(o.id), "summary": o.plain_language_summary,
+                            "citation": f"{doc.canonical_number} {p.number_label}", "question": o.legal_question})
+    return ResponseWrapper(data={"changes": changes, "applicability": applicability, "obligations": obligations})
+
 
 @router.post("/obligations/{ob_id}/decision", response_model=ResponseWrapper[dict])
 def decide(ob_id: str, body: DecisionIn, db: Session = Depends(get_db),

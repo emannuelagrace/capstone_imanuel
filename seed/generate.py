@@ -32,6 +32,7 @@ from app.platform.models import AppUser, Approval, AuditEvent
 from app.shared.database import SessionLocal
 from app.shared.storage import put_object
 from seed import run as base_seed
+from seed.demo_passwords import demo_password
 from seed.corpus_synthetic import TOPICS, version_texts
 
 log = logging.getLogger("rcip.generate")
@@ -85,7 +86,7 @@ class Gen:
         for name, role in [(n, r.value) for n, r in base_seed.USERS] + EXTRA_USERS:
             if not self.db.scalar(select(AppUser).where(AppUser.username == name)):
                 self.db.add(AppUser(id=self.uid(), username=name, email=f"{name}@bank-sinar.example", role=role,
-                                    hashed_password=hash_password("demo1234")))
+                                    hashed_password=hash_password(demo_password(name))))
         self.db.flush()
         self.u = {x.username: x for x in self.db.scalars(select(AppUser))}
         self.profile = self.db.scalar(select(OrganisationProfile).limit(1))

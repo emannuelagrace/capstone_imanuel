@@ -55,6 +55,11 @@ CHECKS: list[tuple[str, str, str, str, str]] = [
      """SELECT o.id::text AS ref, left(coalesce(o.plain_language_summary, o.original_text), 90) AS label
         FROM compliance.obligation o WHERE o.state = 'ACTIVE' AND o.owner_id IS NULL""",
      "Kewajiban tanpa owner jelas (risiko proses manual PDF hal. 4)."),
+    ("OBLIGATION_OWNER_INACTIVE", "Kewajiban ACTIVE/PENDING_APPROVAL dengan pemilik yang sudah dinonaktifkan", "MEDIUM",
+     """SELECT o.id::text AS ref, left(coalesce(o.plain_language_summary, o.original_text), 90) AS label
+        FROM compliance.obligation o JOIN platform.app_user u ON u.id = o.owner_id
+        WHERE o.state IN ('ACTIVE','PENDING_APPROVAL') AND NOT u.is_active""",
+     "Objek yatim (FR-GOV-002 a): alihkan ke pemilik yang aktif."),
     ("CONTROL_NO_OWNER", "Kontrol tanpa pemilik", "MEDIUM",
      "SELECT c.id::text AS ref, c.title AS label FROM compliance.control c WHERE c.owner_id IS NULL",
      "Tetapkan Control Owner."),

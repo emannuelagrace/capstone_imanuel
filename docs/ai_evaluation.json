@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-18T04:22:29.782546+00:00",
+  "generated_at": "2026-12-03T17:12:13.676876+00:00",
   "extraction": {
     "model_id": "rule-based-v2",
     "standard": {
@@ -683,19 +683,12 @@
   },
   "copilot": {
     "grounded_questions": 30,
-    "hit_at_3": 0.933,
-    "answered": 28,
+    "hit_at_3": 0.967,
+    "answered": 29,
     "citation_rate": 1.0,
     "out_of_corpus": 10,
     "refusal_rate": 1.0,
     "misses": [
-      {
-        "q": "Seberapa sering pengujian pemulihan bencana dilakukan?",
-        "expected": [
-          "POJK 11/POJK.03/2022|Pasal 20"
-        ],
-        "got": []
-      },
       {
         "q": "Berapa hari tindak lanjut pengaduan konsumen?",
         "expected": [
@@ -725,7 +718,7 @@
       1.0
     ],
     "copilot_hit_at_3": [
-      0.933,
+      0.967,
       0.8
     ]
   },

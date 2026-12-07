@@ -9,7 +9,8 @@
 | ✅ | JWT bertanda tangan HS256 dengan masa berlaku (default 8 jam) | `create_token` |
 | ✅ | Aplikasi menolak start di production dengan JWT secret bawaan/lemah | `Settings.assert_safe_for_environment` |
 | ✅ | Pembatasan laju login gagal per akun+IP (default 5/menit, dapat disetel) + audit `LOGIN_FAILED` | `test_login_rate_limit_correlation_id_and_error_envelope` |
-| ⬜ | MFA, refresh token, pencabutan token, kebijakan kompleksitas password | roadmap |
+| 🟡 | Password akun demo berbeda per akun tetapi sederhana (nama pengguna + `123`); wajib diganti sebelum dipakai di luar demo | `seed/demo_passwords.py` |
+| ⬜ | MFA, refresh token, pencabutan token, kebijakan kompleksitas password, penguncian akun | roadmap |
 
 ## Otorisasi
 | | Kontrol | Bukti |
@@ -19,6 +20,9 @@
 | ✅ | Pemisahan tugas pada 6 titik kendali di aplikasi + CHECK DB | `test_sod_negative.py` (16 percobaan) |
 | ✅ | Lingkup Pemilik Bisnis/Kontrol hanya objek miliknya (R-05) | `test_owner_scope_hides_foreign_findings` |
 | ✅ | Jejak audit dibatasi per peran (Analis/Pejabat hanya event sendiri) | `test_audit_scope_and_export` |
+| ✅ | Kombinasi peran yang melanggar pemisahan tugas ditolak dan diaudit (`SOD_ROLE_CONFLICT`) | `test_role_combination_violating_sod_is_rejected_and_audited` |
+| ✅ | Perubahan peran/status akun wajib justifikasi; penonaktifan mendaftarkan objek yatim | `test_deactivating_owner_of_active_obligation_lists_orphans_without_error` |
+| ✅ | Auditor Internal hanya-baca, termasuk di Ruang auditor | `test_auditor_is_strictly_read_only`, `test_auditor_endpoints_closed_to_other_roles` |
 
 ## Integritas & audit
 | | Kontrol | Bukti |
@@ -26,7 +30,8 @@
 | ✅ | Audit & approval append-only (trigger DB) | `test_audit_is_append_only` |
 | ✅ | Versi terbit, bukti ACCEPTED, laporan ISSUED imutabel (trigger) | `test_published_version_is_immutable`, `test_accepted_evidence_is_immutable_in_db`, `test_report_maker_checker_and_immutability` |
 | ✅ | Setiap transisi diaudit dengan aktor, waktu, sebelum/sesudah, correlation ID | `governance.audit`, `RequestContextMiddleware` |
-| ✅ | Checksum SHA-256 setiap bukti/dokumen | `store_evidence` |
+| ✅ | Checksum SHA-256 setiap bukti/dokumen; auditor dapat menghitung ulang (Verifikasi hash) | `store_evidence`, `test_auditor_verify_evidence_integrity` |
+| ✅ | Ekspor jejak audit menyamarkan email dan nomor panjang | `app/shared/masking.py`, `test_audit_export_is_masked` |
 | ✅ | Validator invarian data | `python -m seed.validate` |
 
 ## Input & berkas

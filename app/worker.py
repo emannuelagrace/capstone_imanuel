@@ -12,8 +12,11 @@ from datetime import datetime, timezone
 
 logger = logging.getLogger("rcip.worker")
 celery_app = Celery("rcip_tasks", broker=settings.REDIS_URL, backend=settings.REDIS_URL)
-celery_app.conf.beat_schedule = {"outbox-every-10s": {"task": "app.worker.publish_outbox_events", "schedule": 10.0}}
-
+celery_app.conf.beat_schedule = {
+    "outbox-every-10s": {"task": "app.worker.publish_outbox_events", "schedule": 10.0},
+    # FR-RKM-010: cek dokumen NOT_YET_IN_FORCE yang tanggal berlakunya sudah tiba, setiap jam
+    "activate-due-documents-hourly": {"task": "app.worker.activate_due_documents", "schedule": 3600.0},
+}
 
 def process_outbox(db) -> int:
     """Perambatan dampak: perubahan material pada pasal -> kewajiban ACTIVE yang mensitasinya jadi REVIEW_REQUIRED."""
@@ -37,5 +40,16 @@ def publish_outbox_events() -> int:
     db = SessionLocal()
     try:
         return process_outbox(db)
+    finally:
+        db.close()
+
+@celery_app.task
+def activate_due_documents() -> int:
+    from app.corpus.services import activate_due_documents as run
+    db = SessionLocal()
+    try:
+        n = len(run(db))
+        db.commit()
+        return n
     finally:
         db.close()

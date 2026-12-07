@@ -207,6 +207,9 @@ class Finding(Base):
     risk_accepted_by = Column(U(), ForeignKey("platform.app_user.id"))
     risk_review_date = Column(Date)
     reopened_count = Column(Integer, nullable=False, default=0)
+    root_cause = Column(Text)            # akar penyebab (proposal slide 16)
+    recommendation = Column(Text)        # rekomendasi tindakan
+    priority = Column(String)            # HIGH | MEDIUM | LOW
     created_at = Column(DateTime(timezone=True), default=_now)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 

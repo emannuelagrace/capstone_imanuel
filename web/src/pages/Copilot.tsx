@@ -13,17 +13,17 @@ const VERDICT_LABEL: Record<string, [string, string]> = {
 
 export function Copilot({ ctx }: { ctx: Ctx }) {
   const [q, setQ] = useState(""), [a, setA] = useState<any>(null), [asked, setAsked] = useState("");
-  // [A17] catatan untuk peninjau + status "sudah dikirim" untuk jawaban yang sedang tampil
+  // catatan untuk peninjau + status "sudah dikirim" untuk jawaban yang sedang tampil
   const [note, setNote] = useState(""), [sent, setSent] = useState(false);
   const reviewer = can(ctx.me.role, "copilot_review"), logReader = canReadCopilotLog(ctx.me.role);
-  // [A18] antrean tinjauan (Analis/Officer) dan riwayat tinjauan (semua peran yang boleh membaca log)
+  // antrean tinjauan (Analis/Officer) dan riwayat tinjauan (semua peran yang boleh membaca log)
   const [queue, reloadQueue] = useLoad<Interaction[]>(() => reviewer ? api("/copilot/interactions?review=pending") : Promise.resolve([]), [], ctx.notify);
   const [log, reloadLog] = useLoad<Interaction[]>(() => logReader ? api("/copilot/interactions?limit=50") : Promise.resolve([]), [], ctx.notify);
   const reloadAll = () => { reloadQueue(); reloadLog(); };
   const { run, busy } = useAction(ctx.notify);
   const ask = (question: string) => run(async () => { setAsked(question); setSent(false); setNote(""); setA(await api("/copilot/query", { body: { question } })); });
   const submit = (e: FormEvent) => { e.preventDefault(); if (q.trim()) ask(q.trim()); };
-  // [A17] kirim jawaban yang sedang tampil ke antrean tinjauan
+  // kirim jawaban yang sedang tampil ke antrean tinjauan
   const requestReview = () => run(async () => {
     await api(`/copilot/interactions/${a.interaction_id}/request-review`, { body: { note: note.trim() || null } });
     setSent(true); reloadAll();
@@ -39,7 +39,7 @@ export function Copilot({ ctx }: { ctx: Ctx }) {
           <div><button className="btn primary" disabled={busy || !q.trim()}>Tanyakan</button></div></form></section>
         {a && <section className="panel">
           <div className="between"><h2 style={{ fontSize: 19 }}>{asked}</h2><span className="row">
-            {/* [A17] tanda keyakinan rendah: di bawah ambang copilot.review_threshold (bawaan 70%) */}
+            {/* tanda keyakinan rendah: di bawah ambang copilot.review_threshold (bawaan 70%) */}
             {a.low_confidence && <span className="badge amber" title={`Ambang ${Math.round((a.review_threshold || 0.7) * 100)}%`}>Keyakinan rendah</span>}
             <AiBadge /></span></div>
           {a.legal_notice && <div className="notice error" style={{ marginTop: 10 }}><span>{a.legal_notice}</span></div>}
@@ -48,7 +48,7 @@ export function Copilot({ ctx }: { ctx: Ctx }) {
             {a.hits?.length ? a.hits.map((h: any) => <div key={h.provision_version_id} style={{ marginBottom: 12 }}>
               <Cite c={h} onOpen={ctx.openCite} /><PasalText text={h.text} /></div>) : <pre className="answer">{a.answer}</pre>}
           </div>
-          {/* [A17] minta tinjauan manusia — disarankan untuk jawaban berkeyakinan rendah, tetapi boleh untuk jawaban apa pun */}
+          {/* minta tinjauan manusia — disarankan untuk jawaban berkeyakinan rendah, tetapi boleh untuk jawaban apa pun */}
           {a.interaction_id && <div className={a.low_confidence ? "decision" : ""} style={{ marginTop: 12 }}>
             {sent ? <p className="small" style={{ margin: 0 }}>Sudah dikirim untuk ditinjau. Hasilnya tampil di <b>Riwayat tinjauan</b>.</p> : <>
               {a.low_confidence && <h4>Jawaban ini perlu dicek manusia</h4>}
@@ -58,7 +58,7 @@ export function Copilot({ ctx }: { ctx: Ctx }) {
           <p className="small muted" style={{ marginTop: 14 }}>{a.disclaimer}</p>
         </section>}
 
-        {/* [A18] antrean tinjauan untuk Analis / Pejabat Kepatuhan / Peninjau Hukum */}
+        {/* antrean tinjauan untuk Analis / Pejabat Kepatuhan / Peninjau Hukum */}
         {reviewer && <section className="panel"><h2>Antrean tinjauan copilot</h2>
           <p className="small muted" style={{ marginTop: 2 }}>Beri putusan atas jawaban yang dikirim pengguna lain. Anda tidak dapat meninjau permintaan Anda sendiri.</p>
           {queue?.length ? <ul className="list">{queue.map(x => <ReviewItem key={x.id} x={x} ctx={ctx} onDone={reloadAll} />)}</ul>
@@ -67,7 +67,7 @@ export function Copilot({ ctx }: { ctx: Ctx }) {
       </div>
       <aside>
         <section className="panel"><h2>Contoh pertanyaan</h2><ul className="list">{EXAMPLES.map(e => <li key={e}><button className="rowlink" onClick={() => { setQ(e); ask(e); }}><span className="title">{e}</span></button></li>)}</ul></section>
-        {/* [A18] riwayat putusan tinjauan (terbaru dulu) */}
+        {/* riwayat putusan tinjauan (terbaru dulu) */}
         {logReader && <section className="panel"><h2>Riwayat tinjauan</h2>
           {reviewed.length ? <ul className="list">{reviewed.slice(0, 10).map(x => { const [l, tone] = VERDICT_LABEL[x.review!.verdict || ""] || ["—", ""];
             return <li key={x.id}><div className="between"><span className="title small">{x.question}</span><span className={`badge ${tone}`}>{l}</span></div>
@@ -80,7 +80,7 @@ export function Copilot({ ctx }: { ctx: Ctx }) {
   </>;
 }
 
-/** [A18] KOMPONEN BARU. Satu permintaan tinjauan: pertanyaan, pasal yang diambil, dan formulir putusan.
+/** Satu permintaan tinjauan: pertanyaan, pasal yang diambil, dan formulir putusan.
  *  CONFIRMED = jawaban benar · CORRECTED = perlu koreksi (teks wajib) · REJECTED = jawaban tidak dapat dipakai. */
 function ReviewItem({ x, ctx, onDone }: { x: Interaction; ctx: Ctx; onDone: () => void }) {
   const [verdict, setVerdict] = useState("CONFIRMED"), [text, setText] = useState("");

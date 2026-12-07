@@ -44,7 +44,7 @@ Retrieval full-text bahasa Indonesia (Postgres `indonesian`) hanya atas versi **
 
 ## 5. Hasil evaluasi
 
-Lihat [ai_evaluation_report.md](ai_evaluation_report.md) (dibangkitkan `python -m app.ai.evaluate`). Ringkasan saat dokumen ini ditulis: recall diff 100% (target ≥95%), grounding menangkap 100% halusinasi sisipan, copilot hit@3 96,7%, sitasi 100%, penolakan di luar korpus 100%; ekstraksi `rule-based-v2` akurasi held-out 90% (v1: 40%).
+Lihat [ai_evaluation_report.md](ai_evaluation_report.md) (dibangkitkan `python -m app.ai.evaluate`). Ringkasan saat dokumen ini ditulis: recall diff 100% (target ≥95%), grounding menangkap 100% halusinasi sisipan, copilot hit@3 96,7%, sitasi 100%, penolakan di luar korpus 100%; ekstraksi `rule-based-v2` akurasi held-out 10/10 (v1: 4/10).
 
 ## 6. Aturan data AI
 

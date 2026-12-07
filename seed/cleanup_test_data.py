@@ -1,7 +1,18 @@
-"""Hapus HANYA data buatan tes otomatis dari database website, data lain tetap utuh.
+"""Hapus HANYA data buatan tes / uji coba dari database website, data lain tetap utuh.
 
     python -m seed.cleanup_test_data           # pratinjau: hanya menampilkan apa yang akan dihapus
     python -m seed.cleanup_test_data --apply   # benar-benar menghapus
+
+Dokumen UJI COBA MANUAL (bukan peraturan asli, mis. diunggah saat mencoba aplikasi) disebut nomornya:
+
+    python -m seed.cleanup_test_data --nomor "8/POJK.03/2026" --nomor "NOMOR 10 TAHUN 2026" --alasan "dokumen uji coba, bukan peraturan asli"
+    (tambahkan --apply setelah pratinjau benar)
+
+Kenapa tidak lewat tombol di aplikasi: FRD prinsip 4 dan §8 ("penghapusan adalah cacat") berlaku untuk rekaman
+regulasi & kepatuhan yang sah — versi terbit cukup DITARIK, tidak dihapus. Dokumen uji coba bukan rekaman regulasi,
+jadi dibersihkan sebagai pekerjaan pemeliharaan data (di luar alur aplikasi), dan pembersihannya sendiri tetap
+dicatat di jejak audit (TEST_DATA_PURGED). Folder dokumen tersebut di data/korpus ikut dihapus agar tidak
+diimpor kembali; anggota tim lain menjalankan perintah yang sama setelah git pull.
 
 Yang dihapus:
   1. Dokumen tes: nomor regulasi berpola  POJK TEST/xxxxxx, POJK GOV/xxxxxx, POJK OCR/xxxxxx, ZZZ UJI/xxxxxx
@@ -19,6 +30,7 @@ Pengaman:
     putus, transaksi dibatalkan dan database kembali seperti semula.
 """
 import argparse
+import re
 import sys
 from collections import defaultdict
 
@@ -66,13 +78,40 @@ def _expand(db, fks, todo: dict[str, set]) -> None:
                 changed = True
 
 
-def collect(db) -> dict[str, set]:
+def number_key(raw: str | None) -> str:
+    """Kunci pembanding nomor: spasi & huruf besar/kecil diabaikan, "No./Nomor N Tahun YYYY" diseragamkan,
+    awalan jenis instrumen di depan angka dibuang ("POJK 8/POJK.03/2026" = "8/pojk.03/2026")."""
+    n = re.sub(r"\s*/\s*", "/", re.sub(r"\s+", " ", (raw or "").strip())).lower()
+    m = re.match(r"^(?:no\.?|nomor)\s*(\d+)\s+tahun\s+(\d{4})$", n)
+    if m:
+        return f"nomor {m.group(1)} tahun {m.group(2)}"
+    m = re.match(r"^(uu|pp|pojk|seojk|pbi|padg|padk|pdk)\s+(?=\d)", n)
+    if m and m.group(1) in n[m.end():]:
+        n = n[m.end():]
+    return n
+
+
+def _manual_docs(db, numbers: list[str]) -> tuple[set, list[str]]:
+    """Dokumen uji coba manual yang disebut nomornya (dibandingkan setelah dinormalisasi)."""
+    wanted = {number_key(n): n for n in numbers}
+    found, ids = set(), set()
+    for did, num in db.execute(text("SELECT id, canonical_number FROM corpus.document")):
+        if number_key(num) in wanted:
+            ids.add(did)
+            found.add(number_key(num))
+    missing = [n for k, n in wanted.items() if k not in found]
+    return ids, missing
+
+
+def collect(db, numbers: list[str] | None = None) -> dict[str, set]:
     fks = _fk_graph(db)
     todo: dict[str, set] = defaultdict(set)
 
-    # 1) dokumen tes
+    # 1) dokumen tes otomatis + dokumen uji coba manual yang disebut nomornya
     todo["corpus.document"] = {r[0] for r in db.execute(
         text("SELECT id FROM corpus.document WHERE canonical_number ~ :re"), {"re": TEST_DOC_REGEX})}
+    if numbers:
+        todo["corpus.document"] |= _manual_docs(db, numbers)[0]
     _expand(db, fks, todo)
 
     # 3) kontrol yang semua pemetaannya ke kewajiban tes
@@ -115,19 +154,47 @@ def _dangling(db) -> list[str]:
     return bad
 
 
+def _remove_korpus_folders(numbers: list[str]) -> list[str]:
+    """Hapus folder sinkron korpus (data/korpus/<nomor>) milik dokumen yang dibersihkan."""
+    import json
+    import shutil
+    from app.corpus.sync import ROOT
+    keys, removed = {number_key(n) for n in numbers}, []
+    if not ROOT.exists():
+        return removed
+    for meta in ROOT.glob("*/dokumen.json"):
+        try:
+            num = json.loads(meta.read_text(encoding="utf-8")).get("canonical_number")
+        except (OSError, ValueError):
+            continue
+        if num and number_key(num) in keys:
+            shutil.rmtree(meta.parent)
+            removed.append(meta.parent.name)
+    return removed
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true", help="benar-benar menghapus (tanpa ini hanya pratinjau)")
+    ap.add_argument("--nomor", action="append", default=[], help="nomor dokumen uji coba manual (boleh berulang)")
+    ap.add_argument("--alasan", default="", help="wajib bila memakai --nomor; dicatat di jejak audit")
     args = ap.parse_args()
+    if args.nomor and not args.alasan.strip():
+        ap.error("--alasan wajib diisi bila memakai --nomor (dicatat di jejak audit)")
 
     db = SessionLocal()
     try:
-        todo = collect(db)
-        docs = db.execute(text("SELECT canonical_number FROM corpus.document WHERE id = ANY(:ids) ORDER BY 1"),
-                          {"ids": list(todo.get("corpus.document", []))}).scalars().all()
-        print(f"Dokumen tes yang akan dihapus ({len(docs)}):")
-        for d in docs:
-            print("  -", d)
+        if args.nomor:
+            _, missing = _manual_docs(db, args.nomor)
+            for n in missing:
+                print(f"PERINGATAN: nomor {n!r} tidak ditemukan di database ini (dilewati)")
+        todo = collect(db, args.nomor)
+        docs = db.execute(text("""SELECT id, canonical_number, title_id, status FROM corpus.document
+                                  WHERE id = ANY(:ids) ORDER BY canonical_number"""),
+                          {"ids": list(todo.get("corpus.document", []))}).all()
+        print(f"Dokumen yang akan dihapus ({len(docs)}):")
+        for _, num, title, status in docs:
+            print(f"  - {num} · {title} · status {status}")
         print("\nJumlah baris per tabel:")
         for table, ids in sorted(todo.items()):
             print(f"  {table:<38} {len(ids)}")
@@ -158,8 +225,20 @@ def main() -> None:
             for b in bad:
                 print("  -", b)
             sys.exit(1)
+        # pembersihan dicatat (jejak audit tidak pernah dihapus)
+        from app.platform.governance import audit
+        for did, num, title, status in docs:
+            audit(db, None, "TEST_DATA_PURGED", "document", did,
+                  before={"canonical_number": num, "title_id": title, "status": status},
+                  after={"reason": args.alasan.strip() or "dokumen buatan tes otomatis"})
         db.commit()
-        print("\nSELESAI: data tes dihapus. Jalankan `python -m seed.validate` untuk memeriksa integritas.")
+        removed = _remove_korpus_folders([num for _, num, _, _ in docs])
+        for f in removed:
+            print(f"  folder data/korpus/{f} dihapus")
+        print("\nSELESAI: data uji dihapus. Jalankan `python -m seed.validate` untuk memeriksa integritas.")
+        if removed:
+            print("Commit penghapusan folder data/korpus di atas agar laptop lain tidak mengimpornya lagi;")
+            print("anggota tim lain menjalankan perintah yang sama setelah git pull.")
     finally:
         db.close()
 

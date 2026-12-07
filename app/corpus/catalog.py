@@ -18,15 +18,66 @@ def normalise_title(raw: str | None) -> str:
     return _WS.sub(" ", (raw or "").strip())
 
 
+_NO_TAHUN = re.compile(r"^(?:NO\.?|NOMOR)\s*(\d+)\s+TAHUN\s+(\d{4})$", re.I)
+
+
 def normalise_number(raw: str | None) -> str:
-    """'1 /POJK.04/2021' → '1/POJK.04/2021'. Huruf dan angka TIDAK diubah."""
-    return re.sub(r"\s*/\s*", "/", normalise_title(raw))
+    """Bentuk kanonik nomor (FR-RKM-008): '1 /POJK.04/2021' → '1/POJK.04/2021'.
+    Konvensi "No. 3 Tahun 2025" / "Nomor 3 tahun 2025" diseragamkan menjadi 'NOMOR 3 TAHUN 2025' (BR-RKM-008-2).
+    Selain itu huruf dan angka tidak diubah."""
+    n = re.sub(r"\s*/\s*", "/", normalise_title(raw))
+    m = _NO_TAHUN.match(n)
+    return f"NOMOR {m.group(1)} TAHUN {m.group(2)}" if m else n
+
+
+# Pola nomor yang lazim per jenis instrumen. Nomor yang tidak cocok TETAP diterima, hanya ditandai
+# NUMBER_FORMAT_ANOMALY (FR-RKM-008 a), karena penomoran di lapangan beragam.
+_NOMOR = r"NOMOR \d+ TAHUN \d{4}"
+_PATTERNS = {
+    "POJK": rf"^\d+/POJK\.\d{{2}}/\d{{4}}$|^{_NOMOR}$",
+    "SEOJK": rf"^\d+/SEOJK\.\d{{2}}/\d{{4}}$|^{_NOMOR}$",
+    "PBI": rf"^\d+/\d+/PBI/\d{{4}}$|^{_NOMOR}$",
+    "PADG": rf"^\d+/\d+/PADG/\d{{4}}$|^{_NOMOR}$",
+    "PADK": rf"^\d+/\d+/PADK/\d{{4}}$|^\d+/PADK/\d{{4}}$|^{_NOMOR}$",
+    "PDK": rf"^\d+/\d+/PDK/\d{{4}}$|^\d+/PDK/\d{{4}}$|^{_NOMOR}$",
+    "UU": rf"^{_NOMOR}$", "PERPPU": rf"^{_NOMOR}$", "PP": rf"^{_NOMOR}$", "PERPRES": rf"^{_NOMOR}$",
+}
+
+
+def number_anomaly(number: str | None, instrument_type: str | None) -> bool:
+    """True bila nomor tidak cocok dengan pola lazim jenis instrumennya (jenis lain/tak dikenal: tidak dinilai)."""
+    pat = _PATTERNS.get((instrument_type or "").upper())
+    return bool(pat) and not re.match(pat, normalise_number(number), re.I)
+
+
+_PREFIX = re.compile(r"^(UU|PP|POJK|SEOJK|PBI|PADG|PADK|PDK)\s+(?=\d)", re.I)
+
+
+def number_key(raw: str | None) -> str:
+    """Kunci pembanding nomor (FR-RKM-008 c): 'POJK 4/POJK.05/2021' dan '4/pojk.05/2021' dianggap sama.
+    Awalan jenis instrumen di depan angka dibuang bila jenis itu juga tertulis di dalam nomor."""
+    n = normalise_number(raw).lower()
+    m = _PREFIX.match(n)
+    if m and m.group(1).lower() in n[m.end():]:
+        n = n[m.end():]
+    return n
+
+
+def find_same_number(db: Session, raw: str | None, exclude_id=None):
+    """Dokumen yang nomornya sama setelah dinormalisasi; None bila belum ada."""
+    key = number_key(raw)
+    for d in db.scalars(select(Document)):
+        if d.id != exclude_id and number_key(d.canonical_number) == key:
+            return d
+    return None
 
 
 def extract_year(canonical_number: str | None) -> int | None:
     """Tahun dari akhir nomor ('.../2022', 'NOMOR 10 TAHUN 2026'); None bila tidak ada."""
     m = _YEAR.search(canonical_number or "")
-    return int(m.group(1)) if m else None
+    year = int(m.group(1)) if m else None
+    # hanya tahun yang sah (ck_document_year: 1945–2100); angka lain di akhir nomor bukan tahun
+    return year if year is not None and 1945 <= year <= 2100 else None
 
 
 def _like(term: str) -> str:
@@ -172,12 +223,11 @@ def provisions_as_of(db: Session, doc: Document, as_of: date) -> dict:
                             "path": p.hierarchical_path, "text": pv.text} for pv, p in rows]}
 
 
-# ---------------------------------------------------------------- detail peraturan + relasi
+# detail peraturan + relasi
 REL_OUT = {"AMENDS": "mengubah", "REVOKES": "mencabut", "PARTIALLY_REVOKES": "mencabut sebagian",
-           "REFERS_TO": "merujuk", "IMPLEMENTS": "melaksanakan"}
+           "SUPERSEDES": "menggantikan", "REFERS_TO": "merujuk", "IMPLEMENTS": "melaksanakan"}
 REL_IN = {"AMENDS": "diubah oleh", "REVOKES": "dicabut oleh", "PARTIALLY_REVOKES": "dicabut sebagian oleh",
-          "REFERS_TO": "dikutip oleh", "IMPLEMENTS": "dilaksanakan oleh"}
-
+          "SUPERSEDES": "digantikan oleh", "REFERS_TO": "dikutip oleh", "IMPLEMENTS": "dilaksanakan oleh"}
 
 def document_detail(db: Session, doc: Document) -> dict:
     vs = db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == doc.id)

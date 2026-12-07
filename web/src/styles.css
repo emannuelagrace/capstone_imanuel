@@ -1,34 +1,35 @@
+/* RCIP — tampilan portal regulasi dengan identitas visual V-TEKI (IT & Business Consulting).
+   Palet & tipografi dari V-TEKI Company Profile 2026: navy #0B2545, latar gelap #0D1A2E, teks #4A5C74,
+   garis #DBE2EE, aksen teal #0E7C86, biru #2353C4, cyan #5AE0FF; judul Arial Bold, isi Calibri.
+   Nama variabel lama (--teal = warna aksi utama, dst.) dipertahankan agar seluruh halaman ikut berubah. */
 :root {
-  /* Palet Warna Resmi V-TEKI */
-  --ink: #0b1b36;          /* Deep Navy V-TEKI */
-  --ink-2: #1e355e;        /* Medium Navy */
-  --muted: #5c6b82;        /* Slate Muted */
-  --line: #dbe2ec;         /* Border halus */
-  --surface: #f3f6fa;      /* Background halaman */
-  --paper: #ffffff;        /* Background card/panel */
-
-  /* Aksen Utama V-TEKI (Cyan-Teal) */
-  --teal: #0b7fab;         /* Primary Action / Brand Accent */
-  --teal-2: #086387;       /* Hover state */
-  --teal-soft: #e6f4fa;    /* Soft highlight */
-  --cyan-brand: #2bb3e0;   /* Cyan khas tagline logo V-TEKI */
-
-  /* Aksen Sekunder (Gold / Amber) */
-  --seal: #b87a19;
-  --seal-soft: #fdf5e6;
-
-  /* Status Semantik */
+  --ink: #0b2545;          /* navy V-TEKI: judul & teks utama */
+  --ink-2: #3e4f67;        /* teks isi */
+  --muted: #5b6b82;        /* teks sekunder (kontras AA) */
+  --line: #dbe2ee;
+  --surface: #f4f7fb;      /* latar terang company profile */
+  --paper: #ffffff;
+  --night: #0d1a2e;        /* latar gelap V-TEKI (header, login, footer) */
+  --night-2: #132856;
+  --teal: #2353c4;         /* warna aksi utama = biru V-TEKI (nama variabel lama dipertahankan) */
+  --teal-2: #1a3f99;
+  --teal-soft: #e8eefb;
+  --brand-teal: #0e7c86;   /* aksen label/eyebrow V-TEKI */
+  --brand-teal-soft: #e2f3f4;
+  --brand-cyan: #5ae0ff;   /* aksen di atas latar gelap */
+  --seal: #a8610a;         /* sitasi pasal (amber V-TEKI) */
+  --seal-soft: #fbf1e4;
   --red: #b42318; --red-soft: #fdecea;
   --amber: #b54708; --amber-soft: #fef3e2;
   --green: #067647; --green-soft: #e7f6ee;
   --blue: #1d4ed8; --blue-soft: #e8efff;
-
-  --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
-  --sans: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --heading: Arial, Arimo, "Helvetica Neue", Helvetica, sans-serif;           /* judul: Arial Bold */
+  --sans: Calibri, Carlito, "Segoe UI", system-ui, -apple-system, sans-serif;  /* isi: Calibri */
+  --serif: "Source Serif 4", Georgia, "Times New Roman", serif;               /* hanya kutipan teks pasal */
   font-family: var(--sans);
   color: var(--ink);
   background: var(--surface);
-  font-size: 15px;
+  font-size: 15.5px;
   line-height: 1.5;
 }
 * { box-sizing: border-box; }
@@ -46,7 +47,10 @@ h1, h2, h3, h4 { font-family: var(--serif); font-weight: 600; letter-spacing: -0
 .utility b { color: #fff; font-weight: 600; }
 .utility .spacer { flex: 1; }
 .utility button { background: none; border: 0; color: #fff; text-decoration: underline; padding: 0; font-size: 12.5px; }
-.mainbar { background: var(--paper); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
+/* .sitehead membungkus .utility + .mainbar dan menempel di atas: keterangan peran ("Masuk sebagai … — <peran>")
+   dan menu tetap terlihat saat halaman digulir */
+.sitehead { position: sticky; top: 0; z-index: 20; }
+.mainbar { background: var(--paper); border-bottom: 1px solid var(--line); }
 .mainbar .wrap { display: flex; align-items: center; gap: 28px; min-height: 64px; }
 .wordmark { display: flex; align-items: center; gap: 12px; background: none; border: 0; padding: 0; text-align: left; }
 .wordmark img {
@@ -174,7 +178,7 @@ textarea { min-height: 84px; resize: vertical; }
 .notice { padding: 11px 14px; border-radius: 9px; margin-bottom: 16px; font-size: 14px; border: 1px solid; display: flex; justify-content: space-between; gap: 12px; }
 .notice.error { background: var(--red-soft); color: #7a1a12; border-color: #f5c2bc; }
 .notice.ok { background: var(--green-soft); color: #05502f; border-color: #b7e3cb; }
-/* [10] Peringatan teks OCR yang belum dikonfirmasi analis (kotak kuning di atas daftar pasal) */
+/* Peringatan teks OCR yang belum dikonfirmasi analis (kotak kuning di atas daftar pasal) */
 .notice.warn { background: var(--amber-soft); color: #6b3d00; border-color: #f8d7a8; }
 .notice button { background: none; border: 0; color: inherit; text-decoration: underline; padding: 0; }
 .empty { border: 1px dashed #c9d0db; border-radius: 10px; padding: 22px; text-align: center; color: var(--muted); background: var(--paper); }
@@ -207,7 +211,7 @@ table.data tr.selected td { background: var(--teal-soft); }
 .flow span.now { background: var(--teal); color: #fff; font-weight: 700; }
 
 /* panel detail samping */
-.detail { position: sticky; top: 84px; }
+.detail { position: sticky; top: 118px; }  /* tinggi .sitehead (34px + 64px) + 20px jarak */
 .action-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: #fcfcfd; }
 .action-card + .action-card { margin-top: 10px; }
 .evidence { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; font-size: 13.5px; flex-wrap: wrap; }
@@ -292,16 +296,16 @@ pre.answer { white-space: pre-wrap; font-family: var(--serif); font-size: 15.5px
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 mark { background: var(--seal-soft); color: inherit; border-bottom: 2px solid var(--seal); padding: 0 1px; }
-/* [A8] teks pasal per butir: penanda (1) / 1. / a. menggantung di kiri, isi rata kiri-kanan */
+/* teks pasal per butir: penanda (1) / 1. / a. menggantung di kiri, isi rata kiri-kanan */
 .verbatim.pasal .pasal-para { margin: 0 0 6px; }
 .verbatim.pasal .pasal-item { display: flex; gap: 8px; margin: 0 0 6px; }
 .verbatim.pasal .pasal-mark { flex: 0 0 2.4em; text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .verbatim.pasal .pasal-item > span:last-child { flex: 1; min-width: 0; }
-/* [A9] filter daftar dokumen */
+/* filter daftar dokumen */
 .doc-filter { display: grid; grid-template-columns: 1fr; gap: 8px; margin-bottom: 10px; }
 .doc-filter .form-2 { gap: 8px; }
 .prov-meta { font-size: 12.5px; color: var(--muted); word-break: break-all; margin-top: 4px; }
-/* [A16] daftar keterangan dua kolom (dipakai halaman Sumber regulasi) */
+/* daftar keterangan dua kolom (dipakai halaman Sumber regulasi) */
 dl.kv { display: grid; grid-template-columns: minmax(120px, 34%) 1fr; gap: 4px 12px; margin: 0; }
 dl.kv dt { color: var(--muted); }
 dl.kv dd { margin: 0; word-break: break-word; }
@@ -336,4 +340,82 @@ button.kpi:focus-visible { outline: 2px solid var(--seal); }
 .change-card .verbatim { margin-top: 12px; }
 .change-title { font-family: var(--serif); font-size: 18px; }
 @media (max-width: 760px) { .compare-bar { grid-template-columns: 1fr 1fr; } .compare-bar .field:first-child { grid-column: 1 / -1; } }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+/* ===================== Branding V-TEKI (menimpa gaya di atas) ===================== */
+:focus-visible { outline-color: var(--teal); }
+h1, h2, h3, h4 { font-family: var(--heading); font-weight: 700; color: var(--ink); }
+.utility { background: #08142a; color: #b9c6da; }
+.utility :focus-visible, .mainbar :focus-visible, .login-art :focus-visible, footer.site :focus-visible { outline-color: var(--brand-cyan); }
+/* header gelap seperti sampul company profile, agar logo resmi (putih + cyan) terlihat */
+.mainbar { background: var(--night); background-image: radial-gradient(ellipse at 70% 0%, var(--night-2) 0%, transparent 60%); border-bottom: 1px solid #1d2d4a; }
+.wordmark { align-items: center; gap: 12px; padding: 4px 0; }
+.brand-logo { display: block; height: 60px; width: auto; }
+.wordmark .divider { width: 1px; align-self: stretch; margin: 6px 0; background: #2c3e5e; }
+.wordmark strong { font-family: var(--heading); font-size: 22px; color: #fff; letter-spacing: .02em; }
+.wordmark span { color: #9fb2cd; }
+.menu-group > button { color: #dbe4f3; }
+.menu-group > button:hover, .menu-group.open > button { color: #fff; background: rgba(255, 255, 255, .08); }
+.menu-group > button.active { color: #fff; box-shadow: inset 0 -3px 0 var(--brand-cyan); }
+.dropdown { box-shadow: 0 12px 32px rgba(11, 37, 69, .18); }
+.dropdown b { color: var(--ink); }
+.dropdown button:hover b { color: var(--teal); }
+.searchrow button:hover { background: var(--teal); }
+/* label kecil di atas judul: gaya "eyebrow" V-TEKI */
+.crumbs { font-size: 12px; color: var(--brand-teal); margin-bottom: 8px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.facts b, .sevbar b, .kpi-value, .bab-title, .change-title { font-family: var(--heading); font-weight: 700; }
+.badge.teal { background: var(--brand-teal-soft); color: #0b6670; border-color: #b6dde0; }
+.cite { border-color: #ebd3b0; color: #7a4706; }
+.list button.rowlink:focus-visible, button.kpi:focus-visible { outline-color: var(--teal); }
+.flow span.done { background: #dce6f8; color: var(--teal-2); }
+.modal { background: rgba(11, 37, 69, .5); }
+table.data tr.clickable:hover td { background: #f7f9fd; }
+.login-art { background: var(--night); background-image: radial-gradient(ellipse at 75% 35%, var(--night-2) 0%, transparent 65%); color: #b9c6da; gap: 32px; }
+.login-brand { display: flex; align-items: center; gap: 16px; }
+.login-brand .brand-logo { height: 128px; }
+.login-brand strong { font-family: var(--heading); font-size: 26px; color: #fff; letter-spacing: .02em; }
+.login-brand span { display: block; font-size: 12px; color: var(--brand-cyan); font-weight: 400; letter-spacing: .14em; text-transform: uppercase; }
+.login-art .verbatim { color: #dce9fb; border-color: var(--brand-cyan); }
+.persona button:hover { border-color: var(--teal); }
+footer.site { background: var(--night); color: #9fb2cd; }
+footer.site .brand-logo { height: 44px; margin: 0 auto 8px; }
+footer.site b { font-family: var(--heading); }
+@media (max-width: 640px) {
+  .brand-logo { height: 42px; }
+  .login-brand .brand-logo { height: 72px; }
+}
+
+/* ===== Halaman login: form sedikit lebih besar & mudah dibaca ===== */
+.login-form form { max-width: 400px; }
+.login-form h2 { font-size: 30px; }
+.login-form .muted.small, .login-form .hint { font-size: 15px; }
+.login-form label.field { font-size: 15px; }
+.login-form input { font-size: 16px; padding: 11px 12px; }
+.login-form .btn.primary { font-size: 16px; padding: 12px 16px; }
+.login-form .persona { gap: 8px; }
+/* kolom password + ikon mata untuk menampilkan/menyembunyikan password */
+.pw-wrap { position: relative; display: block; margin-top: 5px; }
+.pw-wrap input { display: block; width: 100%; padding-right: 44px; font-weight: 400; }
+.pw-eye { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-2); cursor: pointer; }
+.pw-eye:hover { background: #eef1f6; color: var(--ink); }
+.pw-eye:focus-visible { outline: 2px solid #2453c7; outline-offset: 1px; }
+.login-form .persona button { font-size: 14.5px; padding: 9px 12px; }
+.login-form .persona b { font-size: 14.5px; }
+
+/* HP: header tidak menempel saat scroll agar isi halaman tidak tertutup */
+@media (max-width: 640px) {
+  .mainbar { position: static; }
+}
+
+/* Kartu dengan bayangan halus ala Company Profile V-TEKI */
+.panel, .lead, .kpi { box-shadow: 0 1px 3px rgba(11, 37, 69, .06); }
+/* Indikator proses: spinner kecil di tombol dan penanda "Sedang memproses…" di pojok bawah layar */
+.spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent;
+  border-radius: 50%; vertical-align: -2px; animation: rcip-spin .8s linear infinite; }
+@keyframes rcip-spin { to { transform: rotate(360deg); } }
+.busy-pill { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 10px;
+  padding: 10px 18px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 14px; box-shadow: 0 6px 20px rgba(11, 37, 69, .25); }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+
+.persona > div { text-align: left; border: 1px solid var(--line); background: var(--paper); border-radius: 8px; padding: 9px 12px; font-size: 14.5px; cursor: default; }
+.persona > div b { display: block; font-size: 14.5px; }

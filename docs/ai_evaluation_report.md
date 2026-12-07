@@ -1,6 +1,6 @@
 # Laporan Evaluasi AI — RCIP
 
-_Dibangkitkan otomatis oleh `python -m app.ai.evaluate` pada 2026-11-18T04:22:29 UTC. Model ekstraksi: `rule-based-v2`._
+_Dibangkitkan otomatis oleh `python -m app.ai.evaluate` pada 2026-12-03T17:12:13 UTC. Model ekstraksi: `rule-based-v2`._
 
 ## Ringkasan terhadap target
 
@@ -10,7 +10,7 @@ _Dibangkitkan otomatis oleh `python -m app.ai.evaluate` pada 2026-11-18T04:22:29
 | Halusinasi tertangkap grounding | 100.0% | ≥ 100.0% | Tercapai |
 | Jawaban copilot bersitasi (SM-09) | 100.0% | ≥ 100.0% | Tercapai |
 | Penolakan di luar korpus (SM-10) | 100.0% | ≥ 100.0% | Tercapai |
-| Copilot menemukan pasal benar (hit@3) | 93.3% | ≥ 80.0% | Tercapai |
+| Copilot menemukan pasal benar (hit@3) | 96.7% | ≥ 80.0% | Tercapai |
 
 Ekstraksi kewajiban tidak diberi target lulus/gagal karena TRD menyatakan akurasi model tidak dijanjikan sebelum baseline disepakati; angka di bawah adalah baseline.
 
@@ -66,10 +66,9 @@ Presisi flag material otomatis: 87.5% (FP 1). Perubahan redaksional ditandai mat
 
 ## 4. Copilot advisori
 
-- Pertanyaan bersumber: 30; pasal benar dalam 3 teratas: 93.3%.
-- Jawaban yang disajikan: 28; seluruhnya bersitasi pasal tersimpan: 100.0%.
+- Pertanyaan bersumber: 30; pasal benar dalam 3 teratas: 96.7%.
+- Jawaban yang disajikan: 29; seluruhnya bersitasi pasal tersimpan: 100.0%.
 - Pertanyaan di luar korpus: 10; ditolak INSUFFICIENT_BASIS: 100.0%.
-- Meleset: "Seberapa sering pengujian pemulihan bencana dilakukan?" → tidak ada (diharapkan ['POJK 11/POJK.03/2022|Pasal 20'])
 - Meleset: "Berapa hari tindak lanjut pengaduan konsumen?" → tidak ada (diharapkan ['POJK S-22/2023|Pasal 33', 'PBI S-03/2023|Pasal 14'])
 
 Moda saat ini: retrieval-only (E15.1) — tanpa narasi generatif, setiap pernyataan adalah kutipan pasal, sehingga pernyataan faktual tanpa sitasi = 0 secara konstruksi.

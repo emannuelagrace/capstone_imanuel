@@ -53,15 +53,22 @@ export function Temuan({ ctx, selected }: { ctx: Ctx; selected?: string }) {
   </>;
 }
 
+// proposal slide 16: prioritas temuan (berbeda dari tingkat keparahan)
+const PRIORITIES: [string, string][] = [["HIGH", "Tinggi"], ["MEDIUM", "Sedang"], ["LOW", "Rendah"]];
+const PRIORITY_LABEL: Record<string, string> = Object.fromEntries(PRIORITIES);
+
 function NewFinding({ ctx, onDone }: { ctx: Ctx; onDone: (id: string) => void }) {
   const [obs] = useLoad<Obligation[]>(() => api("/compliance/obligations"), [], ctx.notify);
   const [users] = useLoad<User[]>(() => api("/users"), [], ctx.notify);
-  const [f, setF] = useState({ obligation_id: "", title: "", description: "", severity: "MEDIUM", owner_id: "", target_closure_date: inDays(30) });
+  const [f, setF] = useState({ obligation_id: "", title: "", description: "", severity: "MEDIUM", owner_id: "", target_closure_date: inDays(30), root_cause: "", recommendation: "", priority: "MEDIUM" });
   const { run, busy } = useAction(ctx.notify);
   return <section className="panel"><h2>Catat temuan manual</h2><div className="form">
     <label className="field">Kewajiban terkait<select value={f.obligation_id} onChange={e => setF({ ...f, obligation_id: e.target.value })}><option value="">Pilih kewajiban</option>{(obs || []).filter(o => !["AI_DRAFT", "IN_VALIDATION"].includes(o.state)).map(o => <option key={o.id} value={o.id}>{o.citation.number_label} · {o.summary?.slice(0, 80)}</option>)}</select></label>
     <label className="field">Judul<input value={f.title} onChange={e => setF({ ...f, title: e.target.value })} /></label>
     <label className="field">Uraian<textarea value={f.description} onChange={e => setF({ ...f, description: e.target.value })} /></label>
+    <label className="field">Akar penyebab<textarea value={f.root_cause} onChange={e => setF({ ...f, root_cause: e.target.value })} placeholder="mis. prosedur belum memuat langkah verifikasi" /></label>
+    <label className="field">Rekomendasi tindakan<textarea value={f.recommendation} onChange={e => setF({ ...f, recommendation: e.target.value })} /></label>
+    <label className="field">Prioritas<select value={f.priority} onChange={e => setF({ ...f, priority: e.target.value })}>{PRIORITIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
     <div className="form-2">
       <label className="field">Tingkat keparahan<select value={f.severity} onChange={e => setF({ ...f, severity: e.target.value, target_closure_date: inDays(Math.min(30, WINDOW[e.target.value])) })}>{SEVERITIES.map(s => <option key={s}>{s}</option>)}</select><span className="hint">Jendela maksimum {WINDOW[f.severity]} hari</span></label>
       <label className="field">Target penutupan<input type="date" value={f.target_closure_date} max={inDays(WINDOW[f.severity])} onChange={e => setF({ ...f, target_closure_date: e.target.value })} /></label>
@@ -98,6 +105,10 @@ function FindingDetail({ id, ctx, onChange }: { id: string; ctx: Ctx; onChange: 
     <p className="small muted" style={{ marginTop: 4 }}>{SOURCE[f.source_type]} · dicatat {f.raised_by || "sistem"} {fmtDate(f.created_at)} · pemilik {f.owner || "—"} · target {fmtDate(f.target_closure_date)}{f.reopened_count ? ` · dibuka kembali ${f.reopened_count}×` : ""}</p>
     {f.state !== "RISK_ACCEPTED" && <Flow steps={STEPS} now={flowNow} />}
     <p>{f.description}</p>
+    {(f.root_cause || f.recommendation || f.priority) && <p className="small">
+      {f.priority && <><span className="muted">Prioritas:</span> {PRIORITY_LABEL[f.priority] || f.priority}<br /></>}
+      {f.root_cause && <><span className="muted">Akar penyebab:</span> {f.root_cause}<br /></>}
+      {f.recommendation && <><span className="muted">Rekomendasi:</span> {f.recommendation}</>}</p>}
     {f.obligation && <div className="row small"><span className="muted">Kewajiban:</span><Cite c={f.obligation.citation} onOpen={ctx.openCite} /><span>{f.obligation.summary}</span></div>}
     {f.control && <p className="small"><span className="muted">Kontrol:</span> <button className="btn ghost sm" onClick={() => ctx.go(`kontrol/${f.control!.id}`)}>{f.control.title}</button></p>}
     {f.risk_acceptance && <div className="notice ok"><span>Risiko diterima oleh {f.risk_acceptance.accepted_by}: {f.risk_acceptance.rationale}. Tinjau ulang {fmtDate(f.risk_acceptance.review_date)}. Dihitung sebagai kesenjangan yang diterima, bukan terselesaikan.</span></div>}

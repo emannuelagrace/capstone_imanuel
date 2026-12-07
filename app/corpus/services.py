@@ -1,13 +1,13 @@
 import hashlib
 import uuid
-from dataclasses import dataclass, field  # [5a] untuk class Extraction (wadah hasil ekstraksi)
+from dataclasses import dataclass, field  # untuk class Extraction (wadah hasil ekstraksi)
 from datetime import date
 
 import pymupdf  # PyMuPDF
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.corpus.diff_engine import compare_texts
+from app.corpus.diff_engine import compare_texts, pair_renumbered, renumber_html
 from app.corpus.models import (Change, ChangeSet, Document, DocumentVersion, Provision, ProvisionVersion,
                                RegulatorySource)
 from app.corpus.segmenter import Segment, segment_text
@@ -17,13 +17,14 @@ from app.shared.schemas import (CitationResolveResponse, DocumentDetailDTO, Docu
 from app.shared.vocabularies import ChangeType, DocumentStatus, ProvisionType, VersionState
 
 
-# ---------------- [5b] OCR (FR-RKM-004) ----------------
+# ---------------- OCR (FR-RKM-004) ----------------
 # Halaman dengan karakter di bawah ambang ini dianggap gambar hasil pindaian → dibaca ulang lewat OCR
 MIN_CHARS_PER_PAGE = 50
 # Coba bahasa Indonesia + Inggris dulu; bila paket bahasa "ind" tidak terpasang, pakai Inggris saja
 OCR_LANGUAGES = ("ind+eng", "eng")
 
 
+# Struktur data hasil ekstraksi: teks mentah, metode (TEXT_LAYER, OCR, atau PLAIN_TEXT), dan nomor halaman yang dibaca lewat OCR.
 @dataclass
 class Extraction:
     """Hasil ekstraksi: teks mentah + cara memperolehnya + halaman mana yang lewat OCR."""
@@ -32,6 +33,7 @@ class Extraction:
     ocr_pages: list[int] = field(default_factory=list)
 
 
+# OCR satu halaman: PyMuPDF merender halaman menjadi gambar 200 dpi, lalu dibaca oleh Tesseract (bahasa Indonesia + Inggris; bila paket bahasa Indonesia tidak ada, pakai Inggris saja).
 def _ocr_page(page) -> tuple[str, str | None]:
     """Baca satu halaman PDF lewat Tesseract. Kembalikan (teks, pesan galat terakhir bila semua bahasa gagal)."""
     error = None
@@ -47,6 +49,7 @@ def _ocr_page(page) -> tuple[str, str | None]:
     return "", error  # semua bahasa gagal → teks kosong + alasan galat
 
 
+# Ekstraksi PDF per halaman. Halaman dengan kurang dari 50 karakter (MIN_CHARS_PER_PAGE) dianggap hasil scan, lalu dibaca ulang lewat OCR.
 def _extract_pdf_pages(doc) -> Extraction:
     """Ambil lapisan teks per halaman; halaman yang (hampir) kosong dialihkan ke OCR."""
     pages: list[str] = []      # teks setiap halaman, urut
@@ -75,7 +78,8 @@ def _extract_pdf_pages(doc) -> Extraction:
     return Extraction(text="\n".join(pages), method="OCR" if ocr_pages else "TEXT_LAYER", ocr_pages=ocr_pages)
 
 
-def extract_text(filename: str, data: bytes) -> Extraction:  # [5b] sekarang mengembalikan Extraction, bukan str
+# Pintu masuk ekstraksi: memvalidasi berkas (kosong, bukan PDF, rusak, atau berpassword ditolak), lalu membaca PDF atau TXT dan mengembalikan objek Extraction.
+def extract_text(filename: str, data: bytes) -> Extraction:  # mengembalikan Extraction (teks, cara memperoleh, halaman OCR)
     suffix = (
         filename.lower().rsplit(".", 1)[-1]
         if "." in filename else ""
@@ -113,7 +117,7 @@ def extract_text(filename: str, data: bytes) -> Extraction:  # [5b] sekarang men
                         "PDF dilindungi kata sandi."
                     )
 
-                # [5c] Mengekstrak teks per halaman; halaman pindaian dibaca lewat OCR
+                # Mengekstrak teks per halaman; halaman pindaian dibaca lewat OCR
                 return _extract_pdf_pages(doc)
 
         except AppError:
@@ -130,7 +134,7 @@ def extract_text(filename: str, data: bytes) -> Extraction:  # [5b] sekarang men
     # Membaca file TXT
     if suffix == "txt":
         try:
-            # [5d] berkas .txt tidak perlu OCR; dibungkus Extraction agar bentuk hasilnya sama dengan PDF
+            # berkas .txt tidak perlu OCR; dibungkus Extraction agar bentuk hasilnya sama dengan PDF
             return Extraction(text=data.decode("utf-8-sig"), method="PLAIN_TEXT")
 
         except UnicodeDecodeError as exc:
@@ -150,6 +154,8 @@ def extract_text(filename: str, data: bytes) -> Extraction:  # [5b] sekarang men
 DEFAULT_PERMITTED_USE = "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi."
 
 
+# Mengambil sumber regulasi (registri OJK/BI/JDIH) atau membuatnya bila belum ada.
+# Dipakai oleh seed dan sinkronisasi korpus tim.
 def get_or_create_source(db: Session, name: str, category: str, issuer: str, base_url: str) -> RegulatorySource:
     """Dipakai seed & kompatibilitas lama. Sumber ACTIVE wajib punya pernyataan penggunaan (aturan DB migrasi 006)."""
     src = db.scalar(select(RegulatorySource).where(RegulatorySource.name == name))
@@ -161,11 +167,12 @@ def get_or_create_source(db: Session, name: str, category: str, issuer: str, bas
     return src
 
 
+# Menyimpan hasil segmentasi ke database: provision menyimpan identitas pasal (tetap lintas versi), provision_version menyimpan teks pasal pada versi ini beserta confidence dan tanda OCR.
 def persist_segments(
     db: Session,
     dv: DocumentVersion,
     segments: list[Segment],
-    low_confidence: bool = False  # [5e] True bila teks berasal dari OCR → wajib dikonfirmasi analis
+    low_confidence: bool = False  # True bila teks berasal dari OCR → wajib dikonfirmasi analis
 ) -> int:
 
     # 1. Kelompokkan segmen berdasarkan provision_key
@@ -236,7 +243,7 @@ def persist_segments(
                 sequence=seq,
                 text=combined_text,
                 segmentation_confidence=item["confidence"],
-                low_confidence_text=low_confidence  # [5f] tanda OCR disimpan per pasal
+                low_confidence_text=low_confidence  # tanda OCR disimpan per pasal
             )
         )
 
@@ -245,9 +252,11 @@ def persist_segments(
     return len(grouped_segments)
 
 
+# Fungsi utama unggah dokumen: extract_text -> segment_text -> persist_segments.
+# Hasilnya versi baru berstatus SEGMENTED_DRAFT yang masih bisa dikoreksi analis.
 def ingest_version(db: Session, document: Document, filename: str, data: bytes, effective_date: date,
-                   origin_url: str, object_key: str) -> tuple[DocumentVersion, int]:
-    # [5g] ex.text = teks mentah, ex.method = cara memperoleh, ex.ocr_pages = halaman OCR
+                   origin_url: str, object_key: str, retrieved_at=None) -> tuple[DocumentVersion, int]:
+    # ex.text = teks mentah, ex.method = cara memperoleh, ex.ocr_pages = halaman OCR
     ex = extract_text(filename, data)
     segments = segment_text(ex.text)  # pecah teks menjadi pasal-pasal
     if not segments:
@@ -258,20 +267,24 @@ def ingest_version(db: Session, document: Document, filename: str, data: bytes, 
     dv = DocumentVersion(document_id=document.id, version_number=next_no, sha256=hashlib.sha256(data).hexdigest(),
                          origin_url=origin_url, canonical_text_ref=object_key, effective_date=effective_date,
                          state=VersionState.PARSING.value,
-                         extraction_method=ex.method,  # [5g] disimpan agar UI & auditor tahu teks ini dari OCR atau bukan
+                         extraction_method=ex.method,  # disimpan agar UI & auditor tahu teks ini dari OCR atau bukan
                          ocr_pages=ex.ocr_pages)
+    if retrieved_at is not None:  # BR-RKM-002-1: tanggal pengambilan dari sumber
+        dv.retrieved_at = retrieved_at
     db.add(dv)
     db.flush()
-    # [5g] bila ada halaman OCR, semua pasal versi ini ditandai "perlu konfirmasi analis"
+    # bila ada halaman OCR, semua pasal versi ini ditandai "perlu konfirmasi analis"
     n = persist_segments(db, dv, segments, low_confidence=bool(ex.ocr_pages))
     dv.state = VersionState.SEGMENTED_DRAFT.value
     return dv, n
 
 
+# Publikasi versi: ditolak bila masih ada pasal OCR yang belum dikonfirmasi. 
+# Bila lolos, versi menjadi PUBLISHED (dikunci trigger database) dan status dokumen ditetapkan IN_FORCE, atau NOT_YET_IN_FORCE bila tanggal berlakunya di masa depan.
 def publish_version(db: Session, dv: DocumentVersion) -> None:
     if dv.state not in (VersionState.SEGMENTED_DRAFT.value, VersionState.UNDER_CORRECTION.value):
         raise AppError(409, "INVALID_STATE", f"Versi berstatus {dv.state} tidak dapat dipublikasikan")
-    # [5h] FR-RKM-004: teks hasil OCR wajib dikonfirmasi/dikoreksi analis sebelum versi dibekukan
+    # FR-RKM-004: teks hasil OCR wajib dikonfirmasi/dikoreksi analis sebelum versi dibekukan
     # hitung pasal versi ini yang masih bertanda low_confidence_text = true
     pending = db.scalar(select(func.count()).select_from(ProvisionVersion).where(
         ProvisionVersion.document_version_id == dv.id, ProvisionVersion.low_confidence_text.is_(True)))
@@ -281,9 +294,50 @@ def publish_version(db: Session, dv: DocumentVersion) -> None:
                        {"pending": pending})
     dv.state = VersionState.PUBLISHED.value
     doc = db.get(Document, dv.document_id)
-    doc.status = DocumentStatus.IN_FORCE.value
+    # FR-RKM-007: tanggal berlaku di masa depan → dokumen "belum berlaku" (NOT_YET_IN_FORCE)
+    doc.status = (DocumentStatus.NOT_YET_IN_FORCE.value if dv.effective_date > date.today()
+                  else DocumentStatus.IN_FORCE.value)
+        # FR-RKM-010: dasar status = tanggal berlaku versi yang terbit
+    doc.status_basis, doc.status_justification, doc.transitional_note = "DATE", None, None
+    doc.status_changed_at = func.now()
 
 
+# Dijalankan Celery worker setiap jam: dokumen NOT_YET_IN_FORCE yang tanggal berlakunya sudah tiba diubah menjadi IN_FORCE, dan dicatat di jejak audit sebagai aksi sistem.
+def activate_due_documents(db: Session) -> list[str]:
+    """FR-RKM-010: dokumen NOT_YET_IN_FORCE otomatis menjadi IN_FORCE saat tanggal berlakunya tiba."""
+    from app.platform.governance import audit
+    activated = []
+    for doc in db.scalars(select(Document).where(Document.status == DocumentStatus.NOT_YET_IN_FORCE.value)):
+        latest = db.scalar(select(DocumentVersion).where(
+            DocumentVersion.document_id == doc.id, DocumentVersion.state == VersionState.PUBLISHED.value)
+            .order_by(DocumentVersion.version_number.desc()).limit(1))
+        if latest and latest.effective_date <= date.today():
+            doc.status = DocumentStatus.IN_FORCE.value
+            doc.status_basis, doc.status_changed_by, doc.status_changed_at = "DATE", None, func.now()
+            # actor_id None = principal sistem; dasar perubahan = tanggal berlaku
+            audit(db, None, "STATUS_AUTO_TRANSITIONED", "document", doc.id,
+                  before={"status": DocumentStatus.NOT_YET_IN_FORCE.value},
+                  after={"status": doc.status, "basis": "DATE", "effective_date": str(latest.effective_date)})
+            activated.append(str(doc.id))
+    return activated
+
+
+# Saat versi baru dipublikasikan, otomatis membuat ChangeSet terhadap versi terbit sebelumnya.
+# Tidak membuat duplikat bila pasangan versi itu sudah pernah dibandingkan.
+def auto_changeset(db: Session, dv: DocumentVersion) -> ChangeSet | None:
+    """FR-RCI-001: versi baru terbit → ChangeSet otomatis terhadap versi terbit sebelumnya."""
+    prev = db.scalar(select(DocumentVersion).where(
+        DocumentVersion.document_id == dv.document_id, DocumentVersion.state == VersionState.PUBLISHED.value,
+        DocumentVersion.version_number < dv.version_number).order_by(DocumentVersion.version_number.desc()).limit(1))
+    if prev is None:
+        return None  # versi pertama: belum ada pembanding
+    if db.scalar(select(ChangeSet).where(ChangeSet.base_version_id == prev.id, ChangeSet.new_version_id == dv.id)):
+        return None  # sudah pernah dibandingkan
+    cs, _ = compute_changes(db, prev, dv)
+    return cs
+
+# Resolusi sitasi: mengubah provision_version_id menjadi detail lengkap (nomor dokumen, pasal, versi, status, teks). 
+# Dipakai untuk memeriksa sitasi wajib dan menampilkan teks pasal saat sitasi diklik.
 def resolve_citations(db: Session, ids: list[str]) -> CitationResolveResponse:
     valid: dict[str, uuid.UUID] = {}
     for s in ids:
@@ -318,6 +372,8 @@ def resolve_citations(db: Session, ids: list[str]) -> CitationResolveResponse:
     return CitationResolveResponse(resolved=resolved, unresolved=unresolved)
 
 
+# Pencarian pasal dengan full-text search PostgreSQL (bahasa Indonesia).
+# Hanya mencari di versi yang sudah PUBLISHED, diurutkan berdasarkan relevansi.
 def search_provisions(db: Session, q: str, limit: int = 10) -> list[dict]:
     rows = db.execute(text("""
         SELECT pv.id, pv.text, p.number_label, d.canonical_number, dv.version_number,
@@ -333,6 +389,8 @@ def search_provisions(db: Session, q: str, limit: int = 10) -> list[dict]:
              "rank": float(r.rank)} for r in rows]
 
 
+# Membandingkan dua versi satu dokumen per pasal. Pasal dipasangkan lewat provision_id (Pasal 5 lama ↔ Pasal 5 baru), lalu tiap pasangan dibandingkan dengan compare_texts().
+# Hasilnya TEXT_MODIFIED, PROVISION_ADDED, atau PROVISION_DELETED, berstatus DETECTED.
 def compute_changes(db: Session, base: DocumentVersion, new: DocumentVersion, correlation_id=None) -> tuple[ChangeSet, list[Change]]:
     if base.document_id != new.document_id:
         raise AppError(422, "DIFFERENT_DOCUMENTS", "Kedua versi harus dari dokumen yang sama")
@@ -342,6 +400,17 @@ def compute_changes(db: Session, base: DocumentVersion, new: DocumentVersion, co
     bmap = {pv.provision_id: pv for pv in db.scalars(select(ProvisionVersion).where(ProvisionVersion.document_version_id == base.id))}
     nmap = {pv.provision_id: pv for pv in db.scalars(select(ProvisionVersion).where(ProvisionVersion.document_version_id == new.id))}
     changes: list[Change] = []
+        # FR-RCI-002 krit. 4: teks sama tetapi nomor pasal berubah → PROVISION_RENUMBERED (bukan TEXT_MODIFIED / hapus + tambah)
+    same = {p for p in bmap.keys() & nmap.keys() if compare_texts(bmap[p].text, nmap[p].text)["change_type"] is None}
+    labels = dict(db.execute(select(Provision.id, Provision.number_label)
+                             .where(Provision.id.in_(list(bmap.keys() | nmap.keys())))).all())
+    for b, n in pair_renumbered([v for p, v in bmap.items() if p not in same], [v for p, v in nmap.items() if p not in same]):
+        c = Change(change_set_id=cs.id, provision_id=n.provision_id, base_pv_id=b.id, new_pv_id=n.id, similarity=1,
+                   change_type=ChangeType.PROVISION_RENUMBERED.value, is_material=False, review_state="DETECTED",
+                   diff_html=renumber_html(labels.get(b.provision_id, ""), labels.get(n.provision_id, ""), n.text))
+        db.add(c)
+        changes.append(c)
+        del bmap[b.provision_id], nmap[n.provision_id]  # sudah dipasangkan; sisanya dibandingkan seperti biasa
     for pid in bmap.keys() | nmap.keys():
         b, n = bmap.get(pid), nmap.get(pid)
         if b and n:

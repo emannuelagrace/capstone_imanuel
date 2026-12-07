@@ -21,6 +21,7 @@ def test_auditor_workspace_endpoints(client, tokens):
     assert "approvals" in gov.json()["data"]
     assert "events" in gov.json()["data"]
 
+
 A = "/api/v1/compliance/auditor"
 
 

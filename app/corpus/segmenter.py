@@ -54,6 +54,7 @@ CUKUP_JELAS_RE = re.compile(r"^\W*cukup jelas\W*$", re.I)
 TLN_RE = re.compile(r"^[ \t]*TAMBAHAN LEMBARAN NEGARA\b", re.M | re.I)
 
 
+# Struktur data satu pasal hasil segmentasi: provision_key (identitas tetap, mis. PASAL-5), number_label, hierarchical_path (mis. BAB II/Pasal 5), teks, dan confidence.
 @dataclass
 class Segment:
     provision_key: str
@@ -64,6 +65,7 @@ class Segment:
     provision_type: str = "PASAL"  # PASAL | PENJELASAN
 
 
+# Normalisasi teks mentah hasil PyMuPDF/OCR sebelum disegmentasi: merapikan spasi, membuang nomor halaman, dan menyatukan "Pasal" dengan nomornya yang terpisah baris.
 def normalize_text(text: str) -> str:
     text = text.replace("\r\n", "\n")
     text = re.sub(r"_+", " ", text)  # garis bawah sisa OCR ("rangka_persiapan") → spasi
@@ -75,6 +77,7 @@ def normalize_text(text: str) -> str:
     return re.sub(r"(\w)-[ \t]*\n[ \t]*(?=\w)", r"\1-", text)
 
 
+# Segmentasi peraturan biasa: memotong teks pada setiap judul "Pasal N" (PASAL_RE) dan mencatat BAB yang menaunginya sebagai hierarchical_path.
 def _segments(text: str, *, start: int, stop: int, explanation: bool) -> list[Segment]:
     """Potong `text[start:stop]` menjadi segmen per judul pasal."""
     part = text[start:stop]
@@ -103,10 +106,13 @@ def _segments(text: str, *, start: int, stop: int, explanation: bool) -> list[Se
     return out
 
 
+# Menghitung confidence segmentasi: 0,95 untuk pasal normal, 0,5 bila isinya terlalu pendek (kemungkinan salah potong, sehingga perlu dicek analis).
 def _confidence(body: str) -> float:
     return 0.95 if len(body) > 20 else 0.5
 
 
+# Segmentasi peraturan perubahan: dipotong per "Pasal I / Pasal II" (angka romawi).
+# Pasal berangka biasa di dalamnya dianggap isi perubahan, bukan pasal baru.
 def _roman_segments(text: str, *, start: int, stop: int, explanation: bool) -> list[Segment]:
     """Peraturan perubahan: potong hanya per "Pasal I/II/..."; pasal arab di dalamnya tetap menjadi isi."""
     part = text[start:stop]
@@ -126,6 +132,7 @@ def _roman_segments(text: str, *, start: int, stop: int, explanation: bool) -> l
     return out
 
 
+# Segmentasi surat edaran (SEOJK/SEBI) yang tidak memakai Pasal: dipotong per "Bagian I, II, ..." lalu per "Angka 1, 2, ...".
 def _circular_segments(text: str, *, stop: int) -> list[Segment]:
     """Surat Edaran: bagian romawi berjudul kapital → angka 1., 2., ... yang berurutan di dalamnya."""
     part = text[:stop]
@@ -161,6 +168,7 @@ def _circular_segments(text: str, *, stop: int) -> list[Segment]:
     return out
 
 
+# Deteksi peraturan perubahan: ada Pasal I dan Pasal II, dan Pasal I memuat kata diubah/disisipkan/dihapus. Syarat ketat ini mencegah salah baca OCR "Pasal 1" sebagai "Pasal I".
 def _is_amendment(text: str, stop: int) -> bool:
     """Peraturan perubahan = ada "Pasal I" DAN "Pasal II", dan Pasal I berisi kata perubahan.
     Syarat ketat ini mencegah salah deteksi saat OCR membaca "Pasal 1" sebagai "Pasal I"."""
@@ -171,6 +179,7 @@ def _is_amendment(text: str, stop: int) -> bool:
     return bool(re.search(r"\b(diubah|disisipkan|dihapus|ditambahkan)\b", first, re.I))
 
 
+# Konversi angka romawi ke angka biasa (IV -> 4), dipakai untuk memeriksa urutan Bagian I, II, III.
 def _roman_value(r: str) -> int:
     vals = {"I": 1, "V": 5, "X": 10}
     total = 0
@@ -180,6 +189,8 @@ def _roman_value(r: str) -> int:
     return total
 
 
+# Fungsi utama segmentasi, dipanggil ingest_version() setelah teks diekstrak.
+# Alurnya: normalisasi -> cari batas PENJELASAN dan penutup -> kenali bentuk dokumen (peraturan biasa, perubahan, atau surat edaran) -> potong menjadi daftar Segment.
 def segment_text(raw: str) -> list[Segment]:
     text = normalize_text(raw)
     # batas batang tubuh: sebelum bagian PENJELASAN (bila ada)

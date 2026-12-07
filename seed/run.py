@@ -13,6 +13,7 @@ from app.corpus.models import Document, DocumentVersion, Provision, ProvisionVer
 from app.corpus.services import get_or_create_source
 from app.platform.auth import hash_password
 from app.platform.models import AppUser
+from seed.demo_passwords import apply_demo_passwords, demo_password
 from app.shared.database import SessionLocal
 from app.shared.vocabularies import AppRole
 
@@ -31,7 +32,9 @@ def seed(db) -> None:
     for name, role in USERS:
         if not db.scalar(select(AppUser).where(AppUser.username == name)):
             db.add(AppUser(username=name, email=f"{name}@bank-sinar.example", role=role.value,
-                           hashed_password=hash_password("demo1234")))
+                           hashed_password=hash_password(demo_password(name))))
+    db.flush()
+    apply_demo_passwords(db)  # akun lama yang masih "demo1234" → nama pengguna + 123
 
     for spec in yaml.safe_load((HERE / "corpus_manifest.yaml").read_text(encoding="utf-8")):
         if db.scalar(select(Document).where(Document.canonical_number == spec["canonical_number"])):
@@ -71,7 +74,7 @@ def main() -> None:
     try:
         seed(db)
         db.commit()
-        log.info("SEED OK — login: analyst/officer/owner/legal/manager/auditor/executive/admin, password demo1234")
+        log.info("SEED OK — login: analyst/officer/owner/legal/manager/auditor/executive/admin, password = nama pengguna + 123 (mis. analyst123)")
     except Exception:
         db.rollback()
         log.exception("SEED FAILED")

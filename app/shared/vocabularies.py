@@ -58,6 +58,7 @@ class DocumentStatus(StrEnum):
     DRAFT = "DRAFT"; IN_FORCE = "IN_FORCE"; NOT_YET_IN_FORCE = "NOT_YET_IN_FORCE"
     AMENDED = "AMENDED"; PARTIALLY_REVOKED = "PARTIALLY_REVOKED"; REVOKED = "REVOKED"
     SUPERSEDED = "SUPERSEDED"; UNKNOWN = "UNKNOWN"
+    SUPERSEDED_WITH_TRANSITION = "SUPERSEDED_WITH_TRANSITION"  # FR-RKM-010: wajib catatan transisi
 
 
 class VersionState(StrEnum):
@@ -74,6 +75,7 @@ class ProvisionType(StrEnum):
 class ChangeType(StrEnum):
     PROVISION_ADDED = "PROVISION_ADDED"; PROVISION_DELETED = "PROVISION_DELETED"
     TEXT_MODIFIED = "TEXT_MODIFIED"
+    PROVISION_RENUMBERED = "PROVISION_RENUMBERED"  # FR-RCI-002 krit. 4: teks sama, hanya nomor pasal yang berubah
 
 
 class ApplicabilityValue(StrEnum):

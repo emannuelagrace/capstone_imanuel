@@ -2,7 +2,7 @@ import uuid
 
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, Boolean, Column, Computed, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import BigInteger, Boolean, Column, Computed, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 
 from app.shared.database import Base
@@ -41,6 +41,12 @@ class Document(Base):
     issuer = Column(String, nullable=False)
     title_id = Column(String, nullable=False)
     status = Column(String, nullable=False, default="DRAFT")
+        # FR-RKM-010: dasar perubahan status (RELATIONSHIP | DATE | MANUAL_OVERRIDE) beserta justifikasinya (migrasi 015)
+    status_basis = Column(String)
+    status_justification = Column(Text)
+    transitional_note = Column(Text)  # wajib untuk SUPERSEDED_WITH_TRANSITION
+    status_changed_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
+    status_changed_at = Column(DateTime(timezone=True))
     # waktu dokumen didaftarkan; dipakai untuk mengurutkan daftar korpus (terbaru di atas)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
         # metadata katalog (migrasi 008) — semua boleh kosong
@@ -68,7 +74,25 @@ class DocumentVersion(Base):
     file_name = Column(String)
     mime_type = Column(String)
     size_bytes = Column(BigInteger)
-    uploaded_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))  # halaman yang dibaca lewat OCR, mis. [1, 2]
+    uploaded_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
+    # BR-RKM-002-1: tanggal pengambilan berkas dari sumbernya (wajib; migrasi 014)
+    retrieved_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class VersionWithdrawal(Base):
+    """Permintaan tarik versi terbit: Analis mengajukan, Manajer Kepatuhan memutuskan (FRD PUBLISHED → WITHDRAWN)."""
+    __tablename__ = "version_withdrawal"
+    __table_args__ = S
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    document_version_id = Column(UUID(as_uuid=True), ForeignKey("corpus.document_version.id", ondelete="RESTRICT"), nullable=False)
+    reason = Column(Text, nullable=False)
+    state = Column(String, nullable=False, default="PENDING")  # PENDING | APPROVED | REJECTED
+    requested_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"), nullable=False)
+    requested_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    decided_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
+    decided_at = Column(DateTime(timezone=True))
+    decision_reason = Column(Text)
+    impact = Column(JSONB, nullable=False, default=dict)  # objek hilir yang ditandai saat penarikan disetujui
 
 
 class Provision(Base):
@@ -102,6 +126,9 @@ class ChangeSet(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     base_version_id = Column(UUID(as_uuid=True), ForeignKey("corpus.document_version.id", ondelete="RESTRICT"), nullable=False)
     new_version_id = Column(UUID(as_uuid=True), ForeignKey("corpus.document_version.id", ondelete="RESTRICT"), nullable=False)
+    # FR-RCI-001: pemicu (MANUAL | NEW_VERSION_PUBLISHED | RELATIONSHIP_AMENDS) dan penanda lintas dokumen
+    trigger_type = Column(String, nullable=False, default="MANUAL")
+    is_cross_document = Column(Boolean, nullable=False, default=False)
     created_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
@@ -148,8 +175,10 @@ class Relationship(Base):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     legal_note = Column(Text)                                                        # catatan hukum Peninjau Hukum
     legal_reviewer_id = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
-    reject_reason = Column(Text)                                                     # alasan penolakan Manajer
-    rejected_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
+    reject_reason = Column(Text) 
+    rejected_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))                                                    # alasan penolakan Manajer
+    # FR-RKM-009 krit. 4: pasal dokumen target yang dicabut (wajib untuk PARTIALLY_REVOKES)
+    affected_provisions = Column(JSONB, nullable=False, default=list)
 
 class TaxonomyLabel(Base):
     __tablename__ = "taxonomy_label"

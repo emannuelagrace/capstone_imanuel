@@ -199,9 +199,10 @@ def test_audit_scope_and_export(client, H):
 
 def test_owner_scope_hides_foreign_findings(client, H, db):
     from app.platform.auth import hash_password
+    from seed.demo_passwords import demo_password
     db.execute(text("""INSERT INTO platform.app_user (username, email, hashed_password, role)
                        VALUES ('owner2', 'owner2@bank-sinar.example', :h, 'BUSINESS_CONTROL_OWNER')
-                       ON CONFLICT (username) DO NOTHING"""), {"h": hash_password("demo1234")})
+                       ON CONFLICT (username) DO NOTHING"""), {"h": hash_password(demo_password("owner2"))})
     db.commit()
     h2 = login(client, "owner2")
     ob = make_active_obligation(client)

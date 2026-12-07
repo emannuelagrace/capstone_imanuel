@@ -25,6 +25,7 @@ class AIUnavailableException(Exception):
     """LLM tidak tersedia -> alur manual tetap berjalan (NFR-13)."""
 
 
+# Skema Pydantic untuk satu draf kewajiban. Respons AI yang tidak sesuai skema ini ditolak (schema_valid = False), sehingga data yang masuk selalu berformat benar.
 class ObligationDraft(BaseModel):
     plain_language_summary: str
     regulated_entity: Optional[str] = None
@@ -38,6 +39,7 @@ class ObligationDraft(BaseModel):
     confidence: float = Field(ge=0, le=1)
 
 
+# Skema respons AI secara utuh: apakah pasal menimbulkan kewajiban (creates_obligation) dan daftar draf kewajibannya (obligations).
 class ExtractionResult(BaseModel):
     creates_obligation: bool
     obligations: list[ObligationDraft] = []
@@ -58,12 +60,14 @@ def _norm(s: str) -> str:
     return " ".join(s.lower().split())
 
 
+# Grounding check: memastikan setiap kutipan pendukung (supporting_phrases) dari AI benar-benar ada di teks pasal. Bila ada kutipan yang tidak ditemukan, draf dianggap halusinasi dan ditolak.
 def verify_grounding(phrases: list[str], source_text: str) -> bool:
     """Setiap frasa pendukung harus muncul verbatim (setelah normalisasi spasi) di teks pasal."""
     src = _norm(source_text)
     return bool(phrases) and all(_norm(p) in src for p in phrases)
 
 
+# Pola regex untuk ekstraktor rule-based: mengenali kata penanda kewajiban (wajib/harus), larangan (dilarang), lalu menyaring negasi, kalimat definisi, dan kewajiban milik regulator.
 OBLIGATION_RE = re.compile(r"\b(wajib|diwajibkan|harus)\b", re.I)
 PROHIBITION_RE = re.compile(r"\bdilarang\b", re.I)
 NEGATED_RE = re.compile(r"\btidak\s+(wajib|diwajibkan|harus|dilarang)\b", re.I)
@@ -76,6 +80,8 @@ DEFINITION_TERM_RE = re.compile(
 REGULATOR_SUBJECT_RE = re.compile(r"^\s*(Otoritas Jasa Keuangan|OJK|Bank Indonesia|PPATK|Menteri|Pemerintah|Kementerian)\b", re.I)
 
 
+# Ekstraktor rule-based-v2 (tanpa LLM), dipakai saat tidak ada API key. Memecah pasal per kalimat, mengambil kalimat yang mengandung penanda kewajiban, lalu menyusun draf: subjek, tindakan, tenggat, dan frekuensi. 
+# Confidence diset 0,6 supaya selalu ditinjau manusia.
 def _rule_based_extract(text: str) -> str:
     """rule-based-v2 (setelah evaluasi G4): penanda kewajiban wajib/diwajibkan/harus + larangan 'dilarang';
     mengabaikan negasi ('tidak wajib'), kalimat definisi ('X adalah ...' sebelum penanda), dan kewajiban milik
@@ -112,6 +118,7 @@ def _rule_based_extract(text: str) -> str:
     return json.dumps({"creates_obligation": bool(obligations), "obligations": obligations}, ensure_ascii=False)
 
 
+# Ekstraktor rule-based-v1 (versi lama). Tidak dipakai di aplikasi, hanya sebagai pembanding pada laporan evaluasi AI.
 def _rule_based_extract_v1(text: str) -> str:
     """Baseline rule-based-v1 (dipertahankan untuk perbandingan evaluasi): kalimat yang memuat 'wajib'."""
     sentences = [s.strip() for s in re.split(r"(?<=[.;])\s+", text) if s.strip()]
@@ -138,6 +145,7 @@ def _rule_based_extract_v1(text: str) -> str:
     return json.dumps({"creates_obligation": bool(obligations), "obligations": obligations}, ensure_ascii=False)
 
 
+# Memanggil API OpenAI dengan temperature 0 dan format JSON. Hanya aktif bila OPENAI_API_KEY diisi di .env; bila gagal, melempar AIUnavailableException agar jalur manual tetap bisa dipakai.
 def _openai_call(prompt: str) -> str:
     try:
         r = httpx.post(
@@ -154,6 +162,8 @@ def _openai_call(prompt: str) -> str:
         raise AIUnavailableException(str(e)) from e
 
 
+# Memilih mesin ekstraksi: LLM bila OPENAI_API_KEY tersedia, selain itu rule-based-v2.
+# Prompt diambil dari templat berversi (templates/obligation_v1.txt).
 def call_extractor(provision_text: str) -> tuple[str, str, str]:
     """Satu-satunya titik panggilan model ekstraksi. Mengembalikan (model_id, prompt, raw_response)."""
     template = (TEMPLATE_DIR / "obligation_v1.txt").read_text(encoding="utf-8")
@@ -163,6 +173,8 @@ def call_extractor(provision_text: str) -> tuple[str, str, str]:
     return "rule-based-v2", prompt, _rule_based_extract(provision_text)
 
 
+# Menjalankan validasi skema dan grounding check tanpa menyimpan ke database.
+# Dipakai oleh app/ai/evaluate.py untuk mengukur akurasi ekstraksi.
 def parse_and_ground(raw: str, provision_text: str) -> tuple[Optional[ExtractionResult], bool, bool]:
     parsed, schema_valid = None, True
     try:
@@ -175,6 +187,8 @@ def parse_and_ground(raw: str, provision_text: str) -> tuple[Optional[Extraction
     return parsed, schema_valid, grounded
 
 
+# Fungsi utama ekstraksi, dipanggil saat Pejabat Kepatuhan klik "Ekstrak kewajiban".
+# Alurnya: call_extractor -> validasi skema -> grounding check -> simpan ke ai_call_log -> hasilnya menjadi kewajiban berstatus AI_DRAFT yang wajib divalidasi manusia.
 def extract_obligations(db: Session, provision_text: str) -> AICallResult:
     model_id, prompt, raw = call_extractor(provision_text)
 

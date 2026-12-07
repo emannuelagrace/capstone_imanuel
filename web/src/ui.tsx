@@ -6,14 +6,33 @@ import { canDo } from "./permissions";
 export type Notify = (kind: "ok" | "error", text: string) => void;
 export type Ctx = { me: Me; notify: Notify; go: (route: string) => void; openCite: (pvId: string) => void };
 
+// Indikator proses global: aksi yang berjalan lebih dari 0,5 detik menampilkan "Sedang memproses…",
+// agar pengguna tidak mengira tombolnya belum terpencet atau aplikasinya error.
+let pendingActions = 0;
+const pendingListeners = new Set<(n: number) => void>();
+function changePending(delta: number) {
+  pendingActions = Math.max(0, pendingActions + delta);
+  pendingListeners.forEach(l => l(pendingActions));
+}
+export function BusyIndicator() {
+  const [n, setN] = useState(pendingActions), [show, setShow] = useState(false);
+  useEffect(() => { pendingListeners.add(setN); return () => { pendingListeners.delete(setN); }; }, []);
+  useEffect(() => {
+    if (!n) { setShow(false); return; }
+    const t = setTimeout(() => setShow(true), 500);
+    return () => clearTimeout(t);
+  }, [n > 0]);
+  return show ? <div className="busy-pill" role="status" aria-live="polite"><span className="spinner" aria-hidden="true" />Sedang memproses… mohon tunggu</div> : null;
+}
+
 /** Menjalankan aksi API: menampilkan pesan sukses/gagal lalu memuat ulang data. */
 export function useAction(notify: Notify, after?: () => void) {
   const [busy, setBusy] = useState(false);
   const run = useCallback(async (fn: () => Promise<unknown>, okText?: string) => {
-    setBusy(true);
+    setBusy(true); changePending(1);
     try { await fn(); if (okText) notify("ok", okText); after?.(); return true; }
     catch (e) { notify("error", (e as Error).message); return false; }
-    finally { setBusy(false); }
+    finally { setBusy(false); changePending(-1); }
   }, [notify, after]);
   return { run, busy };
 }
@@ -42,7 +61,8 @@ const STATE_LABEL: Record<string, [string, string]> = {
   SUBMITTED: ["Menunggu tinjauan", "amber"], ACCEPTED: ["Diterima", "green"], REJECTED: ["Ditolak", "red"], EXPIRED: ["Kedaluwarsa", ""],
   CONCLUDED: ["Disimpulkan", "amber"], PENDING_SIGNOFF: ["Menunggu sign-off", "blue"], SIGNED_OFF: ["Sign-off", "green"],
   DRAFT: ["Draf", "amber"], ISSUED: ["Terbit", "green"], WITHDRAWN: ["Ditarik", "red"],
-  PUBLISHED: ["Terbit", "green"], AMENDED: ["Diubah", "amber"], REVOKED: ["Dicabut", "red"], PARTIALLY_REVOKED: ["Dicabut sebagian", "amber"], SEGMENTED_DRAFT: ["Draf segmentasi", "amber"], UNDER_CORRECTION: ["Dikoreksi", "amber"], IN_FORCE: ["Berlaku", "green"],
+  PUBLISHED: ["Terbit", "green"], AMENDED: ["Diubah", "amber"], REVOKED: ["Dicabut", "red"], PARTIALLY_REVOKED: ["Dicabut sebagian", "amber"], SEGMENTED_DRAFT: ["Draf segmentasi", "amber"], UNDER_CORRECTION: ["Dikoreksi", "amber"], IN_FORCE: ["Berlaku", "green"], NOT_YET_IN_FORCE: ["Belum berlaku", "blue"],
+  SUPERSEDED_WITH_TRANSITION: ["Digantikan · masa transisi", "amber"], UNKNOWN: ["Status tidak diketahui", "red"],
   EFFECTIVE: ["Efektif", "green"], PARTIALLY_EFFECTIVE: ["Sebagian efektif", "amber"], INEFFECTIVE: ["Tidak efektif", "red"],
   NOT_ASSESSED: ["Belum diasesmen", ""], NOT_TESTED: ["Belum diuji", ""], NOT_APPLICABLE: ["Tidak berlaku", ""],
 };
@@ -51,9 +71,9 @@ export function Status({ s }: { s?: string | null }) {
   const [label, tone] = STATE_LABEL[s] || [s, ""];
   return <span className={`badge ${tone}`} title={s}>{label}</span>;
 }
-const SEV: Record<string, [string, string]> = { CRITICAL: ["Kritis", "#7a0916"], HIGH: ["Tinggi", "#b42318"], MEDIUM: ["Sedang", "#b54708"], LOW: ["Rendah", "#667085"] };
+const SEV: Record<string, [string, string]> = { CRITICAL: ["Kritis", "#7a0916"], HIGH: ["Tinggi", "#b42318"], MEDIUM: ["Sedang", "#b54708"], LOW: ["Rendah", "#5b6b82"] };
 export function Sev({ s }: { s: string }) {
-  const [l, c] = SEV[s] || [s, "#667085"];
+  const [l, c] = SEV[s] || [s, "#5b6b82"];
   return <span className="sev" style={{ ["--c" as any]: c, color: c }}>{l}</span>;
 }
 export const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
@@ -74,6 +94,9 @@ export function Flow({ steps, now }: { steps: [string, string][]; now: string })
 export const fmtDate = (s?: string | null) => s ? new Date(s.length === 10 ? s + "T00:00:00" : s).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "—";
 export const fmtTime = (s?: string | null) => s ? new Date(s).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
 export const inDays = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+/** URL asal yang bisa dibuka di browser (bukan penanda seed:// atau synthetic://). */
+export const isWebUrl = (u?: string | null) => !!u && /^https?:\/\//i.test(u.trim());
+
 
 /** Izin UI = salinan matriks RBAC server (web/src/permissions.ts, dibangkitkan otomatis). Server tetap sumber kebenaran. */
 const ACTION: Record<string, [string, string]> = {
@@ -85,10 +108,9 @@ const ACTION: Record<string, [string, string]> = {
   report_issue: ["report_issue", "A"], audit_read: ["audit_trail", "R"], evidence_download: ["evidence_access", "R"],
   applicability_create: ["applicability", "C"], profile_update: ["org_profile", "U"],
   user_admin_read: ["user_admin", "R"], user_admin_write: ["user_admin", "C"], config_read: ["system_config", "R"],
-  // [A7] registri sumber: daftarkan/ajukan = C (Analis, Admin); setujui, tangguhkan, pensiunkan = D (hanya Administrator,
-  //      sama dengan penjagaan server yang mempersempit U ke Administrator)
+  // registri sumber: daftarkan/ajukan = C (Analis, Admin); setujui/tolak = A (Manajer Kepatuhan); pensiunkan = D (Administrator)
   source_write: ["source_registry", "C"], source_approve: ["source_registry", "A"],
-  // [A7] putusan tinjauan jawaban copilot = Promosi keluaran copilot (Analis, Pejabat, Peninjau Hukum)
+  // putusan tinjauan jawaban copilot = Promosi keluaran copilot (Analis, Pejabat, Peninjau Hukum)
   copilot_review: ["copilot_promote", "C"],
 };
 export const can = (role: Role, action: string): boolean => {
@@ -103,14 +125,15 @@ const PAGE_READ: Record<string, [string, string][]> = {
   keberlakuan: [["applicability", "R"]], kewajiban: [["obligation", "R"]], kontrol: [["control_library", "R"]],
   asesmen: [["assessment_conclusion", "R"]], temuan: [["finding", "R"]], laporan: [["report_published", "R"]],
   audit: [["audit_trail", "R"]], admin: [["system_config", "R"], ["user_admin", "R"]],
-  sumber: [["source_registry", "R"]],  // [A19] halaman Sumber regulasi
+  sumber: [["source_registry", "R"]],  // halaman Sumber regulasi
   "kontrol-saya": [["control_library", "R"]],
+  "antrian-hukum": [["change_review", "R"]],
   auditor: [["audit_trail", "R"]],
 };
-/** [A18] log interaksi copilot: Promosi keluaran copilot (R) atau Jejak audit (R) — sama dengan server */
+/** log interaksi copilot: Promosi keluaran copilot (R) atau Jejak audit (R) — sama dengan server */
 export const canReadCopilotLog = (role: Role) => canDo(role, "copilot_promote", "R") || canDo(role, "audit_trail", "R");
 /** Halaman yang hanya untuk peran tertentu. */
-const ONLY_ROLE: Record<string, Role[]> = { "kontrol-saya": ["BUSINESS_CONTROL_OWNER"] };
+const ONLY_ROLE: Record<string, Role[]> = { "kontrol-saya": ["BUSINESS_CONTROL_OWNER"], "antrian-hukum": ["LEGAL_REVIEWER"] };
 /** Peran dengan layar khusus (sesuai mockup): hanya rute ini yang bisa dibuka. Hanya penataan UI; server tetap menegakkan RBAC. */
 const ROLE_ROUTES: Partial<Record<Role, string[]>> = {
   EXECUTIVE: ["beranda", "laporan", "cari", "peraturan", "copilot"],
@@ -119,7 +142,7 @@ const ROLE_ROUTES: Partial<Record<Role, string[]>> = {
 };
 /** Halaman awal setelah login. */
 export const homeRoute = (role: Role): string =>
-  role === "BUSINESS_CONTROL_OWNER" ? "kontrol-saya" :
+  role === "BUSINESS_CONTROL_OWNER" ? "kontrol-saya" : role === "LEGAL_REVIEWER" ? "antrian-hukum" :
   role === "INTERNAL_AUDITOR" ? "auditor" : "beranda";
 export const canSeePage = (role: Role, page: string): boolean => {
   if (ONLY_ROLE[page] && !ONLY_ROLE[page].includes(role)) return false;
@@ -131,15 +154,15 @@ export const rolesOf = (m: { role: Role; roles?: Role[] }): Role[] => (m.roles?.
 export const canSeePageAny = (roles: Role[], page: string): boolean => roles.some(r => canSeePage(r, page));
 
 export function ImpactIcon({ level }: { level: "high" | "medium" | "low" }) {
-  const c = level === "high" ? "#b42318" : level === "medium" ? "#b54708" : "#667085";
+  const c = level === "high" ? "#b42318" : level === "medium" ? "#b54708" : "#5b6b82";
   const bars = level === "high" ? 3 : level === "medium" ? 2 : 1;
   return <svg className="impact-ico" viewBox="0 0 18 18" aria-label={`dampak ${level}`} role="img">
-    {[0, 1, 2].map(i => <rect key={i} x={2 + i * 5.5} y={12 - i * 4} width="4" height={4 + i * 4} rx="1" fill={i < bars ? c : "#dde2ea"} />)}
+    {[0, 1, 2].map(i => <rect key={i} x={2 + i * 5.5} y={12 - i * 4} width="4" height={4 + i * 4} rx="1" fill={i < bars ? c : "#dbe2ee"} />)}
   </svg>;
 }
 
 // ------------------------------------------------------------------------------------------------------
-// [A8] Tampilan teks pasal: ayat (1), angka 1., huruf a. masing-masing di baris sendiri, menjorok sesuai tingkatnya.
+// Tampilan teks pasal: ayat (1), angka 1., huruf a. masing-masing di baris sendiri, menjorok sesuai tingkatnya.
 // Teks asli di database TIDAK diubah; ini hanya cara menampilkan.
 // ------------------------------------------------------------------------------------------------------
 // Penanda butir di AWAL baris: "(1)" ayat · "1." / "1)" angka · "a." / "a)" huruf
@@ -180,6 +203,13 @@ export function splitPasal(raw: string): Line[] {
     blank = false;
   }
   return lines;
+}
+
+/** Teks untuk kotak Koreksi: baris yang terpotong PDF/OCR digabung per butir/paragraf, sama seperti tampilan baca.
+ *  Butir (ayat/angka/huruf) tetap satu baris masing-masing; antarparagraf diberi baris kosong. */
+export function teksRapi(raw: string): string {
+  return splitPasal(raw).map((l, i) =>
+    l.mark ? "  ".repeat(l.depth) + `${l.mark} ${l.text}`.trim() : (i ? "\n" : "") + l.text).join("\n");
 }
 
 export function PasalText({ text, className = "" }: { text: string; className?: string }) {

@@ -2,7 +2,7 @@
 import uuid
 from datetime import date, timedelta
 
-from tests.conftest import ORIGIN, approve_applicability, login
+from tests.conftest import ORIGIN, RETRIEVED, approve_applicability, login
 
 P = "/api/v1"
 
@@ -21,7 +21,7 @@ def test_end_to_end(client):
         "canonical_number": number, "title_id": "Manajemen Risiko Bank Umum"}).json()["data"]["id"]
     body = f"Dokumen uji {uuid.uuid4().hex}\nPasal 1\nBank wajib menyampaikan laporan bulanan kepada regulator paling lambat 10 (sepuluh) hari kerja."
     up = client.post(f"{P}/corpus/documents/{doc}/versions", headers=analyst,
-                     files={"file": ("t.txt", body.encode())}, data={"effective_date": str(date.today()), "origin_url": ORIGIN})
+                     files={"file": ("t.txt", body.encode())}, data={"effective_date": str(date.today()), "origin_url": ORIGIN, "retrieved_at": RETRIEVED})
     assert up.status_code == 200, up.text
     vid = up.json()["data"]["version_id"]
     assert client.post(f"{P}/corpus/versions/{vid}/publish", headers=analyst).status_code == 200

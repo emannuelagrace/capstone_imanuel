@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from tests.conftest import ORIGIN, P, login
+from tests.conftest import ORIGIN, RETRIEVED, P, login
 
 
 def _source(client, submit=True, **kw):
@@ -28,7 +28,7 @@ def _doc(client, h, **kw):
 
 
 def _upload(client, h, doc, content: bytes, origin=ORIGIN, name="u.txt"):
-    data = {"effective_date": str(date.today())}
+    data = {"effective_date": str(date.today()), "retrieved_at": RETRIEVED}
     if origin is not None:
         data["origin_url"] = origin
     return client.post(f"{P}/corpus/documents/{doc}/versions", headers=h, files={"file": (name, content)}, data=data)
@@ -41,6 +41,7 @@ def test_source_registry_lifecycle(client):
     assert client.post(f"{P}/corpus/sources/{sid}/decision", headers=a, json={"outcome": "APPROVED"}).status_code == 403
     assert client.post(f"{P}/corpus/sources/{sid}/decision", headers=ad,
                        json={"outcome": "APPROVED"}).status_code == 403
+    srcs = {s["id"]: s for s in client.get(f"{P}/corpus/sources", headers=o).json()["data"]}
     assert srcs[sid]["status"] == "PENDING_USE_REVIEW" and srcs[sid]["submitted_by"] == "analyst"
     # sumber ganda ditolak (nama sama)
     dup = client.post(f"{P}/corpus/sources", headers=a, json={**body, "base_url": "https://lain.example.id"})
@@ -48,17 +49,15 @@ def test_source_registry_lifecycle(client):
     # dokumen tidak boleh didaftarkan dari sumber yang belum ACTIVE
     blocked = _doc(client, a, source_id=sid)
     assert blocked.status_code == 409 and blocked.json()["error_code"] == "SOURCE_NOT_ACTIVE"
-    # analis (pengaju) & manajer tidak boleh memutus; penolakan wajib alasan; Administrator menyetujui
+    # FRD FR-RKM-001 / TRD §8.3: analis (pengaju) tidak boleh memutus; penolakan wajib alasan; Manajer Kepatuhan menyetujui
     assert client.post(f"{P}/corpus/sources/{sid}/decision", headers=a, json={"outcome": "APPROVED"}).status_code == 403
-    assert client.post(f"{P}/corpus/sources/{sid}/decision", headers=login(client, "manager"),
-                       json={"outcome": "APPROVED"}).status_code == 403  # matriks: Manajer hanya R pada registri sumber
     assert client.post(f"{P}/corpus/sources/{sid}/decision", headers=m, json={"outcome": "REJECTED"}).status_code == 422
     assert client.post(f"{P}/corpus/sources/{sid}/decision", headers=m, json={"outcome": "APPROVED"}).json()["data"]["status"] == "ACTIVE"
     doc = _doc(client, a, source_id=sid)
     assert doc.status_code == 200, doc.text
     doc_id = doc.json()["data"]["id"]
     # sumber ditangguhkan → unggahan ditolak dengan status sumbernya
-    assert client.post(f"{P}/corpus/sources/{sid}/status", headers=m,
+    assert client.post(f"{P}/corpus/sources/{sid}/status", headers=ad,   # menangguhkan = operasional Administrator
                        json={"status": "SUSPENDED", "reason": "uji"}).json()["data"]["status"] == "SUSPENDED"
     r = _upload(client, a, doc_id, f"Pasal 1\nIsi {uuid.uuid4().hex} cukup panjang.".encode(), origin=body["base_url"] + "/a")
     assert r.status_code == 409 and r.json()["error_code"] == "SOURCE_NOT_ACTIVE"
@@ -146,3 +145,21 @@ def test_copilot_low_confidence_review_by_analyst(client, db):
     with pytest.raises(DBAPIError):
         db.execute(text("UPDATE platform.ai_call_log SET prompt_rendered = 'x' WHERE id = :i"), {"i": iid})
     db.rollback()
+
+def test_fill_origin_url_for_legacy_version(client, db):
+    a, o = login(client, "analyst"), login(client, "officer")
+    doc = _doc(client, a).json()["data"]["id"]
+    content = f"Dokumen lama {uuid.uuid4().hex}\nPasal 1\nBank wajib menjaga data nasabah setiap saat.".encode()
+    vid = _upload(client, a, doc, content).json()["data"]["version_id"]
+    # meniru versi lama: URL asal berupa penanda seed
+    db.execute(text("UPDATE corpus.document_version SET origin_url='seed://synthetic' WHERE id=:i"), {"i": vid})
+    db.commit()
+    url = f"{P}/corpus/versions/{vid}/origin-url"
+    assert client.patch(url, headers=o, json={"origin_url": ORIGIN, "retrieved_at": RETRIEVED}).status_code == 403   # bukan Analis
+    bad = client.patch(url, headers=a, json={"origin_url": "ftp://x.go.id/a"})
+    assert bad.status_code == 422 and bad.json()["error_code"] == "INVALID_URL"
+    ok = client.patch(url, headers=a, json={"origin_url": ORIGIN, "retrieved_at": RETRIEVED})
+    assert ok.status_code == 200 and ok.json()["data"]["origin_url"] == ORIGIN
+    # sudah terisi → terkunci
+    again = client.patch(url, headers=a, json={"origin_url": "https://www.ojk.go.id/lain"})
+    assert again.status_code == 409 and again.json()["error_code"] == "ORIGIN_URL_LOCKED"

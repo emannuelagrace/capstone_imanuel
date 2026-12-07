@@ -60,19 +60,23 @@ flowchart LR
       AUTH[auth: JWT + PBKDF2]
       GOV[governance: audit + maker-checker]
       CFG[config_service: parameter runtime]
-      PR[router: login, users, audit, config, metrics]
+      PR[router: login, users & multi-peran, audit, config, metrics, admin jobs]
     end
     subgraph corpus["app/corpus — Group A"]
       SEG[segmenter: BAB→Pasal]
       DIFF[diff_engine: deterministik]
       CR[router: dokumen, versi, pasal, pencarian]
-      REV[review: W4 relasi · W5 reviu perubahan · W6 taksonomi]
+      REV[review: W4 relasi · W5 reviu perubahan · W6 taksonomi + aturan taksonomi]
+      SRCS[sources: registri sumber W1]
     end
     subgraph compliance["app/compliance — Group B"]
       APP[applicability: W7]
       OBL[router: kewajiban W8, risiko/kontrol W9, asesmen W10]
       FND[findings: bukti W11, temuan & remediasi W12]
       RPT[reporting: dasbor, laporan W14, drill-through]
+      EXE[executive: postur, gap material, tren]
+      OWN[owner: Kontrol saya, self-assessment]
+      AUD[auditor: ketertelusuran, verifikasi hash, kelengkapan audit, log AI]
     end
     AI[app/ai/gateway: satu-satunya pintu LLM<br/>validasi skema + grounding verbatim]
     COP[app/copilot: retrieval bersitasi W15]
@@ -83,6 +87,8 @@ flowchart LR
     OBL --> APP
     FND --> GOV
     RPT --> GOV
+    AUD --> GOV
+    EXE --> RPT
     COP --> CR
     platform --- SH
 ```

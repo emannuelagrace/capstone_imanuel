@@ -5,7 +5,7 @@ OPEN → ACTION_PLANNED → IN_REMEDIATION → PENDING_CLOSURE_VALIDATION → CL
 CLOSED → (reopen) IN_REMEDIATION · OPEN/ACTION_PLANNED → RISK_ACCEPTED
 """
 from datetime import date, timedelta
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import Response
@@ -58,6 +58,9 @@ class FindingIn(BaseModel):
     owner_id: str
     control_id: Optional[str] = None
     target_closure_date: Optional[date] = None
+    root_cause: Optional[str] = None       # proposal slide 16: akar penyebab
+    recommendation: Optional[str] = None   # rekomendasi tindakan
+    priority: Optional[Literal["HIGH", "MEDIUM", "LOW"]] = None
 
 
 class RemediationIn(BaseModel):
@@ -189,6 +192,7 @@ def finding_dto(db: Session, f: Finding, names: dict, with_actions: bool = True)
     return {
         "id": str(f.id), "title": f.title or f.description[:120], "description": f.description,
         "kind": f.kind, "source_type": f.source_type, "severity": f.severity, "state": f.state,
+        "root_cause": f.root_cause, "recommendation": f.recommendation, "priority": f.priority,
         "owner_id": sid(f.owner_id), "owner": names.get(sid(f.owner_id)),
         "raised_by": names.get(sid(f.raised_by)), "raised_by_id": sid(f.raised_by),
         "created_at": iso(f.created_at), "age_days": (today() - f.created_at.date()).days if f.created_at else 0,
@@ -265,10 +269,13 @@ def create_finding(body: FindingIn, db: Session = Depends(get_db), user: AppUser
     f = Finding(obligation_id=ob.id, kind="MANUAL", source_type=V.FindingSource.MANUAL.value,
                 title=require_text(body.title, "title"), description=require_text(body.description, "description"),
                 severity=body.severity.value, owner_id=body.owner_id, control_id=body.control_id,
-                raised_by=user.id, target_closure_date=target)
+                raised_by=user.id, target_closure_date=target,
+                root_cause=(body.root_cause or "").strip() or None,
+                recommendation=(body.recommendation or "").strip() or None, priority=body.priority)
     db.add(f)
     db.flush()
-    audit(db, user.id, "FINDING_RAISED", "finding", f.id, after={"severity": f.severity, "state": f.state})
+    audit(db, user.id, "FINDING_RAISED", "finding", f.id, after={"severity": f.severity, "state": f.state,
+                                                                  "priority": f.priority, "root_cause": f.root_cause})
     db.commit()
     return ResponseWrapper(data={"id": str(f.id), "state": f.state})
 

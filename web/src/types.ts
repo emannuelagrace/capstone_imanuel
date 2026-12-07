@@ -7,17 +7,28 @@ export type Doc = { id: string; canonical_number: string; title_id: string; stat
     year?: number | null; enacted_date?: string | null; promulgated_date?: string | null; gazette_ref?: string | null;
   labels?: { dimension: string; value: string; state: string }[];
   created_at?: string;
-  // [A1] sumber asal dokumen (registri sumber, FR-RKM-001)
+  // sumber asal dokumen (registri sumber, FR-RKM-001)
   source?: { id: string; name: string; status: string } | null;
-  // [9] extraction_method: "TEXT_LAYER" | "OCR" | "PLAIN_TEXT" (cara teks versi ini diperoleh)
-  // [A2] provenans versi: URL asal, nama & ukuran berkas, has_file = berkas asli tersimpan (bisa dibuka)
+  // extraction_method: "TEXT_LAYER" | "OCR" | "PLAIN_TEXT" (cara teks versi ini diperoleh)
+  // provenans versi: URL asal, nama & ukuran berkas, has_file = berkas asli tersimpan (bisa dibuka)
   versions: { id: string; version_number: number; state: string; effective_date: string; extraction_method?: string;
-    origin_url?: string | null; file_name?: string | null; size_bytes?: number | null; has_file?: boolean }[] };
-// [A3] satu sumber regulasi pada registri (GET /corpus/sources)
-export type Source = { id: string; name: string; category: string; issuer_name: string; base_url: string; url_allow_list: string[];
+    origin_url?: string | null; file_name?: string | null; size_bytes?: number | null; has_file?: boolean;
+    // BR-RKM-002-1 tanggal pengambilan; permintaan tarik versi yang menunggu Manajer (FRD PUBLISHED → WITHDRAWN)
+    retrieved_at?: string | null; withdrawal?: Withdrawal | null }[];
+  // FR-RKM-008 (a): nomor tidak sesuai pola jenis instrumen → ditandai, tidak ditolak
+  number_anomaly?: boolean;
+  // FR-RKM-010: dasar status dokumen (RELATIONSHIP | DATE | MANUAL_OVERRIDE) & catatan transisi
+  status_basis?: string | null;
+  status_justification?: string | null;
+  transitional_note?: string | null;
+  status_changed_at?: string | null };
+export type Withdrawal = { id: string; version_id: string; state: string; reason: string; requested_by_id: string;
+  requested_by?: string | null; requested_at?: string | null; decision_reason?: string | null };
+// satu sumber regulasi pada registri (GET /corpus/sources)
+  export type Source = { id: string; name: string; category: string; issuer_name: string; base_url: string; url_allow_list: string[];
   status: string; permitted_use_statement?: string | null; citation_requirement_text?: string | null; created_by?: string | null;
   submitted_by?: string | null; approved_by?: string | null; approved_at?: string | null; return_reason?: string | null; documents: number };
-// [A4] satu interaksi copilot (log FR-COP-004) beserta tinjauannya (FR-COP-005)
+// satu interaksi copilot (log FR-COP-004) beserta tinjauannya (FR-COP-005)
 export type CopilotReview = { id: string; state: "PENDING" | "COMPLETED"; requested_by?: string | null; requested_at?: string | null;
   request_note?: string | null; reviewer?: string | null; verdict?: "CONFIRMED" | "CORRECTED" | "REJECTED" | null;
   corrected_text?: string | null; reviewed_at?: string | null };
@@ -27,7 +38,7 @@ export type Obligation = { id: string; state: string; summary: string; deadline:
   confidence?: number | null; owner_id?: string | null; owner?: string | null; validator?: string | null; approver?: string | null;
   frequency?: string | null; original_text?: string; created_at?: string; citation: Citation;
   supporting_phrases?: string[]; model_id?: string | null; low_confidence?: boolean; reopen_reason?: string | null;
-  legal_question?: string | null; legal_answer?: string | null; legal_reviewer?: string | null;
+  legal_question?: string | null; legal_answer?: string | null; legal_reviewer?: string | null; legal_position_version?: number | null;
   required_actions?: string[]; ai?: { template: string; model_id: string; schema_valid: boolean; grounding_passed: boolean; confidence: number | null } | null };
 export type Risk = { id: string; obligation_id: string; title: string; severity: string; obligation_summary?: string };
 export type Control = { id: string; risk_id?: string | null; risk_title?: string | null; title: string; owner_id?: string | null;
@@ -48,6 +59,7 @@ export type Finding = { id: string; title: string; description: string; kind: st
   obligation?: { id: string; summary: string; state: string; citation: Citation } | null; control?: { id: string; title: string } | null;
   assessment_id?: string | null; closure: { submitted_by?: string | null; submitted_at?: string | null; closed_by?: string | null; closed_at?: string | null; rationale?: string | null };
   risk_acceptance?: { rationale: string; accepted_by?: string | null; review_date?: string | null } | null; reopened_count: number;
+  root_cause?: string | null; recommendation?: string | null; priority?: string | null;
   actions: Action[]; action_count?: number; approvals?: any[]; timeline?: any[] };
   export type Facet = { value: string | number; count: number };
 export type Facets = { instrument_type: Facet[]; status: Facet[]; issuer: Facet[]; year: Facet[];
