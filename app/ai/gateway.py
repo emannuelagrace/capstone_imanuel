@@ -149,7 +149,7 @@ def _rule_based_extract_v1(text: str) -> str:
 def _openai_call(prompt: str) -> str:
     try:
         r = httpx.post(
-            "https://api.openai.com/v1/chat/completions",
+            f"{settings.LLM_BASE_URL.rstrip('/')}/chat/completions",
             headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
             json={"model": settings.LLM_MODEL_NAME, "temperature": 0,
                   "response_format": {"type": "json_object"},

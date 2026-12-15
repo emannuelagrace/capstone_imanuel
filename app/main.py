@@ -18,6 +18,9 @@ from app.platform.router import router as platform_router
 from app.shared.config import settings
 from app.shared.errors import register_error_handlers
 from app.shared.schemas import ResponseWrapper
+from app.corpus.crawler import router as crawler_router
+
+
 
 import logging
 
@@ -60,6 +63,8 @@ app.include_router(executive_router)
 app.include_router(owner_router)
 app.include_router(auditor_router)
 app.include_router(copilot_router)
+app.include_router(crawler_router)
+
 
 
 

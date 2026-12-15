@@ -4,6 +4,7 @@ from celery import Celery
 from sqlalchemy import select, update
 
 from app.compliance.models import Obligation
+from app.corpus.crawler import run_scheduled
 from app.platform.models import Outbox
 from app.shared.config import settings
 from app.shared.database import SessionLocal
@@ -13,6 +14,7 @@ from datetime import datetime, timezone
 logger = logging.getLogger("rcip.worker")
 celery_app = Celery("rcip_tasks", broker=settings.REDIS_URL, backend=settings.REDIS_URL)
 celery_app.conf.beat_schedule = {
+    "crawl-sources-daily": {"task": "app.worker.crawl_sources", "schedule": 86400.0},
     "outbox-every-10s": {"task": "app.worker.publish_outbox_events", "schedule": 10.0},
     # FR-RKM-010: cek dokumen NOT_YET_IN_FORCE yang tanggal berlakunya sudah tiba, setiap jam
     "activate-due-documents-hourly": {"task": "app.worker.activate_due_documents", "schedule": 3600.0},
@@ -53,3 +55,8 @@ def activate_due_documents() -> int:
         return n
     finally:
         db.close()
+        
+@celery_app.task
+def crawl_sources() -> int:
+    from app.corpus.crawler import run_scheduled
+    return len(run_scheduled())

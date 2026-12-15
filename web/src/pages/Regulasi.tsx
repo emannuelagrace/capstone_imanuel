@@ -6,6 +6,7 @@ import type { Ctx } from "../ui";
 import  {INSTRUMENT_TYPES,Empty, Flow, PageHead, PasalText, Status, can, fmtDate, teksRapi, isWebUrl, useAction, useLoad } from "../ui";
 import { CitationPicker } from "../CitationPicker";
 import type { Cite } from "../CitationPicker";
+import { AmbilOtomatis } from "../AmbilOtomatis";
 
 // jenis instrumen yang bisa dipilih (SEOJK = Surat Edaran OJK)
 const INSTRUMENTS = INSTRUMENT_TYPES;
@@ -122,8 +123,9 @@ export function Regulasi({ ctx }: { ctx: Ctx }) {
       </div>
       <aside>
         {/* Daftarkan dokumen diletakkan PALING ATAS agar Analis tidak perlu menggulir ke bawah daftar dokumen */}
-        {analyst && <section className="panel">
-          <h2>Daftarkan dokumen</h2>
+        {analyst && <AmbilOtomatis sources={activeSources} onDone={reload} onSources={() => ctx.go("sumber")} />}
+        {analyst && <details className="panel">
+          <summary>Cadangan: daftarkan dokumen manual</summary>
           <div className="form">
             <label className="field">Nomor regulasi<input value={nd.canonical_number} onChange={e => setNd({ ...nd, canonical_number: e.target.value })}placeholder={`mis. ${numberHint(nd.instrument_type)}`} /></label>
             <label className="field">Judul<input value={nd.title_id} onChange={e => setNd({ ...nd, title_id: e.target.value })} placeholder="Penerapan Manajemen Risiko bagi Bank Umum" /></label>
@@ -147,7 +149,7 @@ export function Regulasi({ ctx }: { ctx: Ctx }) {
               setNd(EMPTY_ND);
             }, "Dokumen terdaftar. Unggah versi pertamanya.")}>Daftarkan dokumen</button>
           </div>
-        </section>}
+        </details>}
         {/* Klasifikasi & silsilah dokumen terpilih juga di atas, di bawah "Daftarkan dokumen", agar tidak perlu menggulir */}
                 {/* FR-RKM-010: status dokumen terpilih beserta dasarnya; Analis dapat menetapkan override berjustifikasi */}
         {selDoc && <DocStatus key={`st-${selDoc.id}`} doc={selDoc} ctx={ctx} busy={busy} run={run} />}
@@ -178,7 +180,7 @@ export function Regulasi({ ctx }: { ctx: Ctx }) {
             {d.versions.filter(v => v.withdrawal).map(v => <WithdrawalBox key={v.id} v={v} role={ctx.me.role} me={ctx.me.user_id} busy={busy} run={run} />)}
             {analyst && <CorpusActions role={ctx.me.role} doc={d} busy={busy} run={run} onRemoved={id => { if (d.versions.some(v => v.id === sel) && (id === d.id || id === sel)) setSel(""); }} />}
             {/* formulir unggah: URL asal wajib diisi sebelum berkas dikirim */}
-            {analyst && <UploadForm busy={busy} onUpload={(f, url, eff, got) => upload(d.id, f, url, eff, got)} />}
+            {analyst && <details><summary className="small muted">Cadangan: unggah manual</summary><UploadForm busy={busy} onUpload={(f, url, eff, got) => upload(d.id, f, url, eff, got)} /></details>}
           </li>)}</ul> : <Empty>{docs?.length ? "Tidak ada dokumen yang cocok dengan filter." : "Belum ada dokumen."}</Empty>}
         </section>
       </aside>

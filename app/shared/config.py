@@ -21,6 +21,8 @@ class Settings(BaseSettings):
 
     OPENAI_API_KEY: str = ""
     LLM_MODEL_NAME: str = "gpt-4o-mini"
+    GOOGLE_API_KEY: str = ""
+    LLM_BASE_URL: str = "https://api.openai.com/v1"
 
     # Sinkronisasi korpus tim lewat Git (app/corpus/sync.py): ekspor otomatis saat korpus berubah
     # & impor otomatis saat api menyala. Set false di .env untuk mematikan.
