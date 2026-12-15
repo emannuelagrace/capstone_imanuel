@@ -1,0 +1,24 @@
+{
+  "canonical_number": "11 TAHUN 2026",
+  "created_at": "2026-12-15T06:42:40.677844+00:00",
+  "deleted_at": null,
+  "enacted_date": null,
+  "format": 2,
+  "gazette_ref": null,
+  "id": "459b7147-c780-4fd1-9c43-ad9ac48b36fd",
+  "instrument_type": "REGULASI",
+  "issuer": "JDIH Nasional",
+  "labels": [],
+  "meta_updated_at": "2026-12-15T06:42:40.677844+00:00",
+  "promulgated_date": null,
+  "source": {
+    "base_url": "https://peraturan.go.id",
+    "category": "PERATURAN_JDIH",
+    "issuer_name": "JDIH Nasional",
+    "name": "PERATURAN_JDIH",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "PEMANFAATAN ASET DALAM PENGUASAAN OTORITA IBU KOTA NUSANTARA",
+  "year": 2026
+}

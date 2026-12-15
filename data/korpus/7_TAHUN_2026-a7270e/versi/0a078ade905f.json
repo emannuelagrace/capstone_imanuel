@@ -1,0 +1,40 @@
+{
+  "effective_date": "2026-11-26",
+  "extraction_method": "TEXT_LAYER",
+  "file": "0a078ade905f.pdf",
+  "id": "d2bf6288-00ef-477a-951a-a09ca3e0beed",
+  "is_partial": false,
+  "ocr_pages": [],
+  "origin_url": "https://peraturan.go.id/files/peraturan-bpk-no-7-tahun-2026.pdf",
+  "provisions": [
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal I",
+      "id": "32ffc646-e038-43a2-8a1a-17ed651a7c9a",
+      "low_confidence_text": false,
+      "number_label": "Pasal I",
+      "provision_key": "PASAL-I",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 1,
+      "text": "Beberapa ketentuan dalam Peraturan Badan Pemeriksa \nKeuangan Nomor 1 Tahun 2026 tentang Standar Pemeriksaan \nKeuangan Negara (Lembaran Negara Republik Indonesia Tahun \n2026 Nomor 6/BPK, Tambahan Lembaran Negara Republik \nIndonesia Nomor 190/BPK) diubah sebagai berikut: \n \n1. \nKetentuan Pasal 9 diubah sehingga berbunyi sebagai \nberikut: \n \nPasal 9 \nPeraturan \nBPK \nini \nmulai \nberlaku \npada \ntanggal \ndiundangkan. \n \n2. \nKetentuan angka 2 Lampiran I sampai dengan Lampiran \nVII Peraturan Badan Pemeriksa Keuangan Nomor 1 Tahun \n2026 tentang Standar Pemeriksaan Keuangan Negara \ndiubah, sehingga menjadi sebagaimana tercantum dalam \nLampiran I sampai dengan Lampiran VII yang merupakan \nbagian tidak terpisahkan dari Peraturan BPK ini."
+    },
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal II",
+      "id": "c5d5b40d-4938-4772-bc70-06784259992b",
+      "low_confidence_text": false,
+      "number_label": "Pasal II",
+      "provision_key": "PASAL-II",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 2,
+      "text": "Peraturan BPK ini mulai berlaku pada tanggal diundangkan."
+    }
+  ],
+  "retrieved_at": "2026-12-15T06:42:41.378725+00:00",
+  "sha256": "0a078ade905f62bdefde261bc1f857dcf3647385d4b2e500798b39731ef18783",
+  "state": "SEGMENTED_DRAFT",
+  "storage_key": "crawl/ba2deaa80f664e41aa53e0e39efd3fb6.pdf",
+  "updated_at": "2026-12-15T06:42:46.434008+00:00"
+}
