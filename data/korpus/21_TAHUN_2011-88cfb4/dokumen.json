@@ -1,0 +1,24 @@
+{
+  "canonical_number": "21 TAHUN 2011",
+  "created_at": "2026-12-15T06:31:11.366650+00:00",
+  "deleted_at": null,
+  "enacted_date": null,
+  "format": 2,
+  "gazette_ref": null,
+  "id": "eeb59869-4d55-4067-8267-bab678c9ab6f",
+  "instrument_type": "REGULASI",
+  "issuer": "Bank Indonesia",
+  "labels": [],
+  "meta_updated_at": "2026-12-15T06:31:11.366650+00:00",
+  "promulgated_date": null,
+  "source": {
+    "base_url": "https://www.bi.go.id",
+    "category": "BANK_INDONESIA",
+    "issuer_name": "Bank Indonesia",
+    "name": "BANK_INDONESIA",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "OTORITAS JASA KEUANGAN",
+  "year": 2011
+}

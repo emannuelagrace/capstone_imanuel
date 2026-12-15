@@ -1,0 +1,24 @@
+{
+  "canonical_number": "4 TAHUN 2023",
+  "created_at": "2026-12-15T06:30:20.653389+00:00",
+  "deleted_at": null,
+  "enacted_date": null,
+  "format": 2,
+  "gazette_ref": null,
+  "id": "7ca66f49-09b8-4d56-b6d8-0355e2dad0cd",
+  "instrument_type": "REGULASI",
+  "issuer": "Bank Indonesia",
+  "labels": [],
+  "meta_updated_at": "2026-12-15T06:30:20.653389+00:00",
+  "promulgated_date": null,
+  "source": {
+    "base_url": "https://www.bi.go.id",
+    "category": "BANK_INDONESIA",
+    "issuer_name": "Bank Indonesia",
+    "name": "BANK_INDONESIA",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "PENGEMBANGAN DAN PENGUATAN SEKTOR KEUANGAN",
+  "year": 2023
+}

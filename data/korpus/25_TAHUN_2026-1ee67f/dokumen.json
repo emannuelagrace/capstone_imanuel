@@ -1,0 +1,24 @@
+{
+  "canonical_number": "25 TAHUN 2026",
+  "created_at": "2026-12-15T06:40:28.635253+00:00",
+  "deleted_at": null,
+  "enacted_date": null,
+  "format": 2,
+  "gazette_ref": null,
+  "id": "f2354b62-799c-423e-874c-0422ab082e0f",
+  "instrument_type": "REGULASI",
+  "issuer": "JDIH Nasional",
+  "labels": [],
+  "meta_updated_at": "2026-12-15T06:40:28.635253+00:00",
+  "promulgated_date": null,
+  "source": {
+    "base_url": "https://peraturan.go.id",
+    "category": "PERATURAN_JDIH",
+    "issuer_name": "JDIH Nasional",
+    "name": "PERATURAN_JDIH",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "KETENTUAN AKUNTANSI DI PASAR MODAL",
+  "year": 2026
+}

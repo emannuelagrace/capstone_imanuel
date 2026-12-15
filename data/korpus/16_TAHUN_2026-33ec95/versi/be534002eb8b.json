@@ -1,0 +1,88 @@
+{
+  "effective_date": "2026-12-01",
+  "extraction_method": "TEXT_LAYER",
+  "file": "be534002eb8b.pdf",
+  "id": "42b10237-93d3-421b-9556-94fe1a80bff7",
+  "is_partial": false,
+  "ocr_pages": [],
+  "origin_url": "https://peraturan.go.id/files/permen-p2mi-no-16-tahun-2026.pdf",
+  "provisions": [
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 1",
+      "id": "42444c3a-9af2-4b36-beb7-79fbea1ad4e6",
+      "low_confidence_text": false,
+      "number_label": "Pasal 1",
+      "provision_key": "PASAL-1",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 1,
+      "text": "Dalam Peraturan Menteri/Badan ini yang dimaksud dengan: \n1. \nPeraturan Daerah Provinsi adalah peraturan perundang-undangan yang dibentuk oleh Dewan Perwakilan Rakyat \nDaerah Provinsi dengan persetujuan bersama Gubernur. \n \n \n \n\n\n \n \n2. \nPeraturan Daerah Kabupaten/Kota adalah peraturan \nperundang-undangan \nyang \ndibentuk \noleh \nDewan \nPerwakilan \nRakyat \nDaerah \nKabupaten/Kota \ndengan \npersetujuan bersama Bupati/Walikota. \n3. \nPeraturan Daerah adalah Peraturan Daerah Provinsi dan \nPeraturan Daerah Kabupaten/Kota. \n4. \nDaerah Otonom yang selanjutnya disebut Daerah adalah \nkesatuan masyarakat hukum yang mempunyai batas-batas wilayah yang berwenang mengatur dan mengurus \nurusan \npemerintahan \ndan \nkepentingan \nmasyarakat \nsetempat menurut prakarsa sendiri berdasarkan aspirasi \nmasyarakat dalam sistem Negara Kesatuan Republik \nIndonesia. \n5. \nCalon Pekerja Migran Indonesia adalah setiap tenaga kerja \nIndonesia yang memenuhi syarat sebagai pencari kerja \nyang akan bekerja di luar negeri dan terdaftar di instansi \npemerintah kabupaten/kota yang bertanggung jawab di \nbidang ketenagakerjaan. \n6. \nPekerja Migran Indonesia adalah setiap warga negara \nIndonesia yang akan, sedang, atau telah melakukan \npekerjaan dengan menerima upah di luar wilayah Republik \nIndonesia. \n7. \nKeluarga Pekerja Migran Indonesia yang selanjutnya \ndisebut Keluarga adalah suami, istri, anak, atau orang tua \ntermasuk hubungan karena putusan dan/atau penetapan \npengadilan, baik yang berada di Indonesia maupun yang \ntinggal bersama Pekerja Migran Indonesia di luar negeri. \n8. \nPerusahaan Penempatan Pekerja Migran Indonesia yang \nselanjutnya disebut P3MI adalah badan usaha berbadan \nhukum perseroan terbatas yang telah memperoleh izin \ntertulis dari pemerintah pusat untuk menyelenggarakan \npelayanan penempatan Pekerja Migran Indonesia. \n9. \nSistem \nKomputerisasi \nPelindungan \nPekerja \nMigran \nIndonesia yang selanjutnya disebut Sisko P2MI adalah \nsistem \npelayanan \nadministrasi \npenempatan \ndan \npelindungan Pekerja Migran Indonesia. \n10. Kementerian Pelindungan Pekerja Migran Indonesia yang \nselanjutnya disebut KP2MI adalah kementerian yang \nmenyelenggarakan suburusan pemerintahan pelindungan \nPekerja Migran Indonesia yang merupakan lingkup dari \nurusan pemerintahan di bidang ketenagakerjaan. \n11. Badan Pelindungan Pekerja Migran Indonesia yang \nselanjutnya disebut BP2MI adalah lembaga pemerintah \nnonkementerian yang melaksanakan tugas pemerintahan \ndi bidang pelindungan Pekerja Migran Indonesia. \n12. Pemerintah Daerah adalah kepala Daerah sebagai unsur \npenyelenggara pemerintahan daerah yang memimpin \npelaksanaan \nurusan \npemerintahan \nyang \nmenjadi \nkewenangan Daerah otonom. \n13. Dinas Daerah Provinsi adalah perangkat Daerah yang \nmelaksanakan \nurusan \npemerintahan \ndi \nbidang \nketenagakerjaan provinsi. \n14. Dinas Daerah Kabupaten/Kota adalah perangkat Daerah \nyang melaksanakan urusan pemerintahan di bidang \nketenagakerjaan kabupaten/kota. \n\n\n \n \n15. Layanan Terpadu Satu Atap Penempatan dan Pelindungan \nPekerja Migran Indonesia yang selanjutnya disebut LTSA \nPekerja Migran Indonesia adalah sistem layanan pemberian \ninformasi, pemenuhan persyaratan, dan penanganan \npermasalahan Pekerja Migran Indonesia yang terintegrasi \ndalam pelayanan publik yang murah, mudah, dan cepat \ntanpa diskriminasi. \n16. Pemerintah Desa adalah kepala desa atau yang disebut \ndengan nama lain dibantu perangkat desa sebagai unsur \npenyelenggara pemerintahan desa. \n17. Unit Pelaksana Teknis Kementerian Pelindungan Pekerja \nMigran Indonesia/Badan Pelindungan Pekerja Migran \nIndonesia yang selanjutnya disebut UPT KP2MI/BP2MI \nadalah unit pelaksana teknis yang melaksanakan tugas \nteknis operasional dan/atau tugas teknis penunjang \ntertentu dari KP2MI/BP2MI sesuai dengan ketentuan \nperaturan perundang-undangan. \n18. Menteri adalah menteri yang menyelenggarakan suburusan \npemerintahan pelindungan Pekerja Migran Indonesia yang \nmerupakan lingkup dari urusan pemerintahan di bidang \nketenagakerjaan. \n19. Kepala adalah kepala yang menyelenggarakan tugas \npemerintahan di bidang pelindungan Pekerja Migran \nIndonesia."
+    },
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 2",
+      "id": "c77512a8-c78b-463f-a9e4-68922ce705bb",
+      "low_confidence_text": false,
+      "number_label": "Pasal 2",
+      "provision_key": "PASAL-2",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 2,
+      "text": "Pedoman teknis pembentukan Peraturan Daerah di bidang \npelindungan Pekerja Migran Indonesia merupakan acuan dalam \npembentukan Peraturan Daerah di bidang pelindungan Pekerja \nMigran Indonesia untuk mewujudkan keselarasan, keserasian, \ndan sinkronisasi dengan ketentuan peraturan perundang-undangan."
+    },
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 3",
+      "id": "c3931b6d-c6ed-444a-beb8-5ff9e3fc824d",
+      "low_confidence_text": false,
+      "number_label": "Pasal 3",
+      "provision_key": "PASAL-3",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 3,
+      "text": "(1) \nPedoman teknis pembentukan Peraturan Daerah di bidang \npelindungan Pekerja Migran Indonesia terdiri atas: \na. kedudukan, dasar kewenangan, dan batas pengaturan \nPeraturan Daerah; \nb. tugas dan tanggung jawab Pemerintah Daerah dan \nPemerintah Desa; \nc. peran serta masyarakat dan dunia usaha; \nd. tata kelola pelayanan bebas pungutan dan pencegahan \npenempatan nonprosedural; dan \ne. materi muatan rancangan Peraturan Daerah di bidang \npelindungan Pekerja Migran Indonesia. \n(2) \nPedoman teknis pembentukan Peraturan Daerah di bidang \npelindungan \nPekerja \nMigran \nIndonesia \nsebagaimana \ndimaksud pada ayat (1) tercantum dalam Lampiran yang \nmerupakan bagian tidak terpisahkan dari Peraturan \nMenteri/Badan ini."
+    },
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 4",
+      "id": "a58e85e1-3c01-4817-9001-9c162eba610f",
+      "low_confidence_text": false,
+      "number_label": "Pasal 4",
+      "provision_key": "PASAL-4",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 4,
+      "text": "Tata \ncara \npembentukan \nPeraturan \nDaerah \ndi \nbidang \npelindungan Pekerja Migran Indonesia dilaksanakan sesuai \ndengan ketentuan peraturan perundang-undangan."
+    },
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 5",
+      "id": "1276cec2-55b9-4f54-b628-cfbc3d3a5905",
+      "low_confidence_text": false,
+      "number_label": "Pasal 5",
+      "provision_key": "PASAL-5",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 5,
+      "text": "Pendanaan untuk pembentukan Peraturan Daerah di bidang \npelindungan Pekerja Migran Indonesia bersumber dari: \na. anggaran pendapatan dan belanja negara; \nb. anggaran pendapatan dan belanja daerah; dan/atau \nc. sumber lain yang sah sesuai dengan ketentuan peraturan \nperundang-undangan."
+    },
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 6",
+      "id": "5e8e4225-a6aa-4b9a-a397-85caa746396f",
+      "low_confidence_text": false,
+      "number_label": "Pasal 6",
+      "provision_key": "PASAL-6",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 6,
+      "text": "Peraturan Menteri/Badan ini mulai berlaku pada tanggal \ndiundangkan."
+    }
+  ],
+  "retrieved_at": "2026-12-15T06:39:35.356311+00:00",
+  "sha256": "be534002eb8b7be88698963fb3cfba1df04e0f98aa63bee299c58702d734998b",
+  "state": "SEGMENTED_DRAFT",
+  "storage_key": "crawl/6192e89bbea049fcb73c2657e93710cf.pdf",
+  "updated_at": "2026-12-15T06:39:37.832881+00:00"
+}
