@@ -36,6 +36,8 @@ class ObligationDraft(BaseModel):
     deadline_expression: Optional[str] = None
     required_evidence: Optional[str] = None
     supporting_phrases: list[str] = []
+    reporting_recipient: Optional[str] = None
+    materiality: Optional[str] = None
     confidence: float = Field(ge=0, le=1)
 
 
@@ -154,7 +156,7 @@ def _openai_call(prompt: str) -> str:
             json={"model": settings.LLM_MODEL_NAME, "temperature": 0,
                   "response_format": {"type": "json_object"},
                   "messages": [{"role": "user", "content": prompt}]},
-            timeout=30,
+            timeout=90,
         )
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"]
@@ -166,7 +168,7 @@ def _openai_call(prompt: str) -> str:
 # Prompt diambil dari templat berversi (templates/obligation_v1.txt).
 def call_extractor(provision_text: str) -> tuple[str, str, str]:
     """Satu-satunya titik panggilan model ekstraksi. Mengembalikan (model_id, prompt, raw_response)."""
-    template = (TEMPLATE_DIR / "obligation_v1.txt").read_text(encoding="utf-8")
+    template = (TEMPLATE_DIR / "obligation_v2.txt").read_text(encoding="utf-8")
     prompt = template.replace("{provision_text}", provision_text)
     if settings.OPENAI_API_KEY:
         return settings.LLM_MODEL_NAME, prompt, _openai_call(prompt)

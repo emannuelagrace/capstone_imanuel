@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 logger = logging.getLogger("rcip.worker")
 celery_app = Celery("rcip_tasks", broker=settings.REDIS_URL, backend=settings.REDIS_URL)
 celery_app.conf.beat_schedule = {
+    "agent-pipeline-every-6h": {"task": "app.worker.run_agent_pipeline", "schedule": 21600.0},
     "crawl-sources-daily": {"task": "app.worker.crawl_sources", "schedule": 86400.0},
     "outbox-every-10s": {"task": "app.worker.publish_outbox_events", "schedule": 10.0},
     # FR-RKM-010: cek dokumen NOT_YET_IN_FORCE yang tanggal berlakunya sudah tiba, setiap jam
@@ -60,3 +61,15 @@ def activate_due_documents() -> int:
 def crawl_sources() -> int:
     from app.corpus.crawler import run_scheduled
     return len(run_scheduled())
+
+@celery_app.task
+def run_agent_pipeline() -> dict:
+    if not settings.AGENT_ENABLED:
+        return {"skipped": "AGENT_ENABLED=false"}
+    from app.agent.pipeline import execute_run, start_run
+    db = SessionLocal()
+    try:
+        rid = start_run(db, "SCHEDULED")
+    finally:
+        db.close()
+    return execute_run(rid)

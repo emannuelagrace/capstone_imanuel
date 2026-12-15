@@ -1,0 +1,32 @@
+{
+  "canonical_number": "23 Tahun 1999",
+  "created_at": "2026-12-15T06:45:41.281775+00:00",
+  "deleted_at": null,
+  "enacted_date": null,
+  "format": 2,
+  "gazette_ref": null,
+  "id": "3afd6b45-1fcb-433c-9ae7-ce64b34ed6ce",
+  "instrument_type": "REGULASI",
+  "issuer": "Bank Indonesia",
+  "labels": [
+    {
+      "dimension": "POPULATION",
+      "reason": "Kata kunci judul: 'bank umum'",
+      "source": "RULE",
+      "state": "SUGGESTED",
+      "value": "Bank umum"
+    }
+  ],
+  "meta_updated_at": "2026-12-15T06:45:41.281775+00:00",
+  "promulgated_date": null,
+  "source": {
+    "base_url": "https://www.bi.go.id",
+    "category": "BANK_INDONESIA",
+    "issuer_name": "Bank Indonesia",
+    "name": "BANK_INDONESIA",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "PERUBAHAN ATAS PERATURAN BANK INDONESIA NOMOR 23/13/PBI/2021 TENTANG RASIO PEMBIAYAAN INKLUSIF MAKROPRUDENSIAL BAGI BANK UMUM KONVENSIONAL, BANK UMUM SYARIAH, DAN UNIT USAHA SYARIAH",
+  "year": 1999
+}

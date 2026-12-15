@@ -103,6 +103,11 @@ class Obligation(Base):
     legal_question = Column(Text)   # FRD Eksibit 33: pertanyaan eskalasi (wajib)
     legal_position_id = Column(U(), ForeignKey("compliance.legal_position.id"))   # posisi hukum (tabel sendiri)
     legal_position_version = Column(Integer)  # versi posisi hukum yang dipakai
+    regulated_entity = Column(String)
+    prohibited_actions = Column(JSONB, nullable=False, default=list)
+    condition_text = Column(Text)
+    reporting_recipient = Column(String)
+    materiality = Column(String)
 
 
 class Risk(Base):
@@ -112,6 +117,7 @@ class Risk(Base):
     obligation_id = Column(U(), ForeignKey("compliance.obligation.id", ondelete="RESTRICT"), nullable=False)
     title = Column(String, nullable=False)
     severity = Column(String, nullable=False, default="MEDIUM")
+    origin = Column(String, nullable=False, default="HUMAN")
 
 
 class Control(Base):
@@ -122,6 +128,9 @@ class Control(Base):
     title = Column(String, nullable=False)
     owner_id = Column(U(), ForeignKey("platform.app_user.id"))
     source_changed = Column(Boolean, nullable=False, default=False)
+    origin = Column(String, nullable=False, default="HUMAN")
+    review_state = Column(String, nullable=False, default="APPROVED")   # PROPOSED | APPROVED
+    reviewed_by = Column(U(), ForeignKey("platform.app_user.id"))
 
 
 class ObligationControlMap(Base):
@@ -148,6 +157,7 @@ class Evidence(Base):
     reviewed_by = Column(U(), ForeignKey("platform.app_user.id"))
     reviewed_at = Column(DateTime(timezone=True))
     review_rationale = Column(String)
+    ai_review = Column(JSONB)
 
 
 class Assessment(Base):

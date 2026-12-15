@@ -1,4 +1,6 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -27,6 +29,12 @@ class Settings(BaseSettings):
     # Sinkronisasi korpus tim lewat Git (app/corpus/sync.py): ekspor otomatis saat korpus berubah
     # & impor otomatis saat api menyala. Set false di .env untuk mematikan.
     CORPUS_SYNC_AUTO: bool = True
+        # Agen AI (app/agent)
+    AGENT_ENABLED: bool = True
+    AGENT_AUTO_PUBLISH: bool = False          # False = Analis tetap menerbitkan versi
+    AGENT_ALLOW_INTERNAL_DATA: bool = False   # True = profil/bukti/temuan BOLEH dikirim ke LLM (hanya data sintetis!)
+    AGENT_SEND_EVIDENCE_TEXT: bool = False    # True = isi berkas bukti ikut dikirim
+    AGENT_MAX_ITEMS: int = 10                 # batas item per tahap per putaran (kontrol biaya)
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -46,6 +54,13 @@ class Settings(BaseSettings):
             raise RuntimeError("JWT_SECRET_KEY bawaan/lemah tidak boleh dipakai di production")
         if weak:
             logging.getLogger("rcip.config").warning("JWT_SECRET_KEY bawaan dipakai — hanya untuk pengembangan")
+    @field_validator("OPENAI_API_KEY", "GOOGLE_API_KEY", mode="before")
+    @classmethod
+    def _placeholder_is_empty(cls, v):
+        v = (v or "").strip()
+        return "" if v.lower().startswith(("isi_", "ganti", "your_", "changeme", "xxx")) else v
+            
+    
 
 
 settings = Settings()

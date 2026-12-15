@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import type { Ctx } from "../ui";
-import { Empty, Flow, PageHead, Sev, Status, can, fmtDate, fmtTime, useAction, useLoad } from "../ui";
+import { AiBadge, Empty, Flow, PageHead, Sev, Status, can, fmtDate, fmtTime, useAction, useLoad } from "../ui";
 
 const STEPS: [string, string][] = [["DRAFT", "Draf"], ["PENDING_APPROVAL", "Menunggu persetujuan"], ["ISSUED", "Terbit"]];
 
@@ -42,6 +42,9 @@ function ReportView({ id, ctx, onChange }: { id: string; ctx: Ctx; onChange: () 
         {r.state === "WITHDRAWN" && <div className="notice error"><span>Laporan ditarik: {r.withdrawn_reason}</span></div>}
         {r.state === "SUPERSEDED" && <div className="notice error"><span>Digantikan oleh laporan yang lebih baru. <button onClick={() => ctx.go(`laporan/${r.superseded_by}`)}>Buka pengganti</button></span></div>}
         {legacy ? <p className="muted">Laporan versi lama (sebelum tahap ini) hanya menyimpan metrik ringkas: skor {m.compliance_score_percent}%, {m.active_obligations} kewajiban aktif.</p> : <>
+        {p.ai_narrative && <section><h2>Ringkasan naratif <AiBadge /></h2>
+          <p>{p.ai_narrative.executive_summary}</p><p>{p.ai_narrative.key_gaps}</p>
+          <p>{p.ai_narrative.regulatory_changes}</p><p>{p.ai_narrative.next_steps}</p></section>}
           <h2>1. Ruang lingkup dan dasar</h2>
           <p>Entitas {p.scope.organisation} ({p.scope.entity_type}). Periode {p.scope.period_start ? `${fmtDate(p.scope.period_start)} – ${fmtDate(p.scope.period_end)}` : "tidak dibatasi"}.</p>
           <h2>2. Dasar korpus</h2>

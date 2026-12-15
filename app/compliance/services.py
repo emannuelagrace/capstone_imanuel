@@ -4,10 +4,11 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.compliance.models import Finding, Obligation, ObligationControlMap
+from app.compliance.models import Control, Finding, Obligation, ObligationControlMap
 from app.shared.errors import AppError
 from app.platform.config_service import get_value, window_days
 from app.shared.vocabularies import FindingSource, ObligationState
+from app.compliance import status as cs
 
 DISCLAIMER_VERSION = "2026-10-v1"
 DISCLAIMER_TEMPLATE = (
@@ -26,10 +27,12 @@ OPEN_FINDING_STATES = ("OPEN", "ACTION_PLANNED", "IN_REMEDIATION", "PENDING_CLOS
 
 
 def find_gaps(db: Session) -> list[Obligation]:
-    """Kewajiban ACTIVE tanpa kontrol terpetakan."""
-    stmt = (select(Obligation).outerjoin(ObligationControlMap, ObligationControlMap.obligation_id == Obligation.id)
-            .where(Obligation.state == ObligationState.ACTIVE.value, ObligationControlMap.control_id.is_(None)))
+    from app.compliance.models import Control
+    approved = (select(ObligationControlMap.obligation_id).join(Control, Control.id == ObligationControlMap.control_id)
+                .where(Control.review_state == "APPROVED"))
+    stmt = select(Obligation).where(Obligation.state == ObligationState.ACTIVE.value, Obligation.id.not_in(approved))
     return list(db.scalars(stmt))
+
 
 
 def scan_gaps_create_findings(db: Session, raised_by=None) -> list[Finding]:
@@ -86,11 +89,11 @@ def dashboard_metrics(db: Session) -> dict:
     q = lambda sql, **p: db.execute(text(sql), p).scalar() or 0  # noqa: E731
     today = date.today()
     active_ids = _ids(db, "SELECT id FROM compliance.obligation WHERE state='ACTIVE'")
-    covered_ids = _ids(db, """SELECT DISTINCT o.id FROM compliance.obligation o
-        JOIN compliance.obligation_control_map m ON m.obligation_id=o.id WHERE o.state='ACTIVE'""")
-    effective_ids = _ids(db, f"""SELECT DISTINCT o.id FROM compliance.obligation o
-        JOIN compliance.obligation_control_map m ON m.obligation_id=o.id
-        WHERE o.state='ACTIVE' AND {LATEST_SIGNED} = 'EFFECTIVE'""")
+    from app.compliance import status as cs
+    st = cs.obligation_statuses(db)
+    covered_ids = sorted(k for k, v in st.items() if not v.get("coverage_gap"))
+    effective_ids = sorted(k for k, v in st.items() if v["status"] == cs.COMPLIANT)
+    status_counts = cs.counts(st)
     gap_ids = sorted(set(active_ids) - set(covered_ids))
     partial_ids = sorted(set(covered_ids) - set(effective_ids))
     states = {k: v for k, v in db.execute(text("SELECT state, count(*) FROM compliance.obligation GROUP BY state")).all()}
@@ -154,6 +157,7 @@ def dashboard_metrics(db: Session) -> dict:
         "compliance_score_percent": round(100 * effective / active, 1) if active else 0.0,
         "compliance_score": {"numerator": effective, "denominator": active,
                              "basis": "kewajiban ACTIVE dengan kontrol yang asesmen terakhirnya SIGNED_OFF & EFFECTIVE"},
+        "compliance_status_counts": status_counts,
         "obligations_by_state": states, "validated_obligations_by_state": validated_states,
         "excluded_ai_draft": states.get("AI_DRAFT", 0),
         "findings_by_severity": by_sev, "findings_by_state": finding_states,
@@ -173,7 +177,10 @@ def dashboard_metrics(db: Session) -> dict:
         "change_review_sla_days": sla, "applicability_by_state": appl_states,
         "applicability_pending": appl_states.get("PENDING_APPROVAL", 0) + appl_states.get("PENDING_LEGAL", 0),
         "applicability_review_required": appl_states.get("REVIEW_REQUIRED", 0),
-        "drill": {"gaps": gap_ids, "partial_coverage": partial_ids, "effective": effective_ids,
+        "drill": {
+                    "non_compliant": [k for k, v in st.items() if v["status"] == cs.NON_COMPLIANT],
+                  "insufficient_evidence": [k for k, v in st.items() if v["status"] == cs.INSUFFICIENT_EVIDENCE],
+                  "gaps": gap_ids, "partial_coverage": partial_ids, "effective": effective_ids,
                   "open_findings": open_finding_ids, "overdue_actions": overdue_action_ids,
                   "overdue_findings": overdue_finding_ids, "review_required": review_required_ids,
                   "controls_without_owner": controls_no_owner, "accepted_risk_review_overdue": accepted_risk_overdue,

@@ -156,6 +156,9 @@ class Change(Base):
     validated_at = Column(DateTime(timezone=True))
     confirmed_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
     confirmed_at = Column(DateTime(timezone=True))
+    ai_summary = Column(Text)
+    ai_impact = Column(Text)
+    ai_material = Column(Boolean)
     return_reason = Column(Text)
     impact = Column(JSONB, nullable=False, default=dict)
 

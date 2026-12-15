@@ -15,6 +15,10 @@ from app.compliance.services import corpus_basis, disclaimer
 from app.platform.config_service import get_value
 from app.platform.governance import audit
 from app.platform.models import AiCallLog
+from typing import Optional
+from pydantic import BaseModel, Field
+from app.ai import llm
+from app.ai.gateway import AIUnavailableException
 
 MIN_COVERAGE = 0.5
 # kata tanya & kata fungsi yang tidak membawa makna regulasi
@@ -67,6 +71,30 @@ def retrieve(db: Session, question: str, limit: int = 3) -> tuple[list[dict], li
                        "rank": float(r.rank), "coverage": round(coverage, 3)})
     scored.sort(key=lambda h: (h["coverage"], h["rank"]), reverse=True)
     return [h for h in scored if h["coverage"] >= MIN_COVERAGE][:limit], lexemes
+class CopilotAnswer(BaseModel):
+    answer: str
+    cited_labels: list[str] = Field(min_length=1)
+    uncertainty: str = ""
+    confidence: float = Field(ge=0, le=1)
+
+
+def synthesize(db: Session, question: str, hits: list[dict]) -> Optional[CopilotAnswer]:
+    """LLM merangkum HANYA dari pasal hasil retrieval. Gagal/tidak lolos penjaga -> None (kembali ke kutipan pasal)."""
+    labels = {f"{h['canonical_number']} {h['number_label']}": h["text"] for h in hits}
+    ctx = "\n".join(f"[{k}] {v}" for k, v in labels.items())
+    prompt = ("Jawab pertanyaan HANYA dari pasal di <data>. Setiap klaim harus bersumber dari pasal itu; cantumkan "
+              "label pasal yang dipakai di cited_labels (persis seperti tertulis). Jika pasal tidak cukup, tulis itu di "
+              "answer dan turunkan confidence. Jangan memberi keputusan hukum final.\n"
+              '{"answer":str,"cited_labels":[str],"uncertainty":str,"confidence":0..1}\n'
+              f"<data>\nPertanyaan: {question}\nPasal:\n{ctx}\n</data>")
+
+    def grounded(a: CopilotAnswer) -> bool:
+        nums = {n for t in labels.values() for n in re.findall(r"\d+(?:[.,]\d+)?", t)}
+        return all(c in labels for c in a.cited_labels) and all(n in nums for n in re.findall(r"\d+(?:[.,]\d+)?", a.answer))
+    try:
+        return llm.ask_json(db, "copilot_rag", prompt, CopilotAnswer, grounding=grounded)
+    except (ValueError, AIUnavailableException):
+        return None
 
 
 def answer_query(db: Session, question: str, user_id=None) -> dict:
@@ -90,6 +118,12 @@ def answer_query(db: Session, question: str, user_id=None) -> dict:
                                "Peninjau Hukum atau Pejabat Kepatuhan; ketentuan terkait disertakan sebagai rujukan.")
     out.update({"ai_label": "DRAFT_GENERATED_BY_AI", "disclaimer": note, "mode": "retrieval_only",
                 "confidence": round(max((h["coverage"] for h in hits), default=0.0), 3)})
+    if hits and llm.enabled():
+        syn = synthesize(db, question, hits)
+        if syn:
+            out["answer"] = f"{syn.answer}\n\n{out['answer']}"
+            out["mode"], out["uncertainty"] = "rag_llm", syn.uncertainty
+            out["confidence"] = round(min(out["confidence"], syn.confidence), 3)
     # FR-COP-005: jawaban yang disajikan tetapi keyakinannya di bawah ambang → ditandai, dapat dikirim untuk ditinjau
     threshold = get_value(db, "copilot.review_threshold")
     out["review_threshold"] = threshold

@@ -23,11 +23,13 @@ import { Admin } from "./pages/Admin";
 import { Sumber } from "./pages/Sumber";  // halaman registri sumber regulasi
 import { AntrianLegal } from "./pages/AntrianLegal";
 import { Auditor } from "./pages/Auditor";
+import { Autopilot } from "./pages/Autopilot";
 
 
 type Item = { route: string; label: string; desc: string; only?: Role[] };
 const MENU: { label: string; items: Item[] }[] = [
   { label: "Beranda", items: [{ route: "beranda", label: "Beranda", desc: "Postur kepatuhan", only: ["EXECUTIVE"] }] },
+  { label: "Autopilot", items: [{ route: "autopilot", label: "Autopilot AI", desc: "Agen AI & antrean tinjauan manusia" }] },
   { label: "Antrian hukum", items: [{ route: "antrian-hukum", label: "Antrian hukum", desc: "Eskalasi yang menunggu posisi hukum", only: ["LEGAL_REVIEWER"] }] },
   { label: "Kontrol saya", items: [{ route: "kontrol-saya", label: "Kontrol saya", desc: "Bukti & temuan milik Anda", only: ["BUSINESS_CONTROL_OWNER"] }] },
   { label: "Pusat Regulasi", items: [    
@@ -124,6 +126,7 @@ export default function App() {
       {canSeePageAny(rolesOf(me), page) && page === "asesmen" && <Asesmen ctx={ctx} />}
       {canSeePageAny(rolesOf(me), page) && page === "temuan" && <Temuan ctx={ctx} selected={param} />}
       {canSeePageAny(rolesOf(me), page) && page === "laporan" && <Laporan ctx={ctx} selected={param} />}
+      {canSeePageAny(rolesOf(me), page) && page === "autopilot" && <Autopilot ctx={ctx} />}
       {canSeePageAny(rolesOf(me), page) && page === "audit" && <Audit ctx={ctx} />}
       {canSeePageAny(rolesOf(me), page) && page === "auditor" && <Auditor ctx={ctx} />}
       {canSeePageAny(rolesOf(me), page) && page === "copilot" && <Copilot ctx={ctx} />}

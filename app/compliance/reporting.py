@@ -82,7 +82,9 @@ def build_report_payload(db: Session, title: str, period_start: Optional[date], 
     items = db.execute(text("""
         SELECT o.id, o.state, o.plain_language_summary, o.frequency, o.deadline_expression, o.owner_id,
                pv.id AS pv_id, pv.text AS provision_text, p.number_label, d.canonical_number, dv.version_number,
-               EXISTS (SELECT 1 FROM compliance.obligation_control_map m WHERE m.obligation_id = o.id) AS has_control
+               
+               EXISTS (SELECT 1 FROM compliance.obligation_control_map m JOIN compliance.control cc ON cc.id = m.control_id
+        AND cc.review_state = 'APPROVED' WHERE m.obligation_id = o.id) AS has_control
         FROM compliance.obligation o
         JOIN corpus.provision_version pv ON pv.id = o.primary_citation_id
         JOIN corpus.provision p ON p.id = pv.provision_id
