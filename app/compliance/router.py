@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile, BackgroundTasks
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError
@@ -533,7 +533,8 @@ def map_control(ob_id: str, control_id: str, db: Session = Depends(get_db),
 
 
 @router.post("/controls/{control_id}/evidence", response_model=ResponseWrapper[dict])
-async def upload_evidence(control_id: str, file: UploadFile = File(...), description: str = Form(""),
+async def upload_evidence(control_id: str, bg: BackgroundTasks,
+                          file: UploadFile = File(...), description: str = Form(""),
                           db: Session = Depends(get_db),
                           user: AppUser = Depends(require("evidence_upload", "C"))):  # Unggah bukti: Pejabat; Pemilik (own)
     from app.compliance.findings import store_evidence

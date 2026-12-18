@@ -4,6 +4,7 @@ import { api, download } from "../api";
 import type { Assessment, Control, Evidence, Obligation, Risk, User } from "../types";
 import type { Ctx, Notify } from "../ui";
 import { Empty, PageHead, Sev, Status, can, fmtDate, fmtTime, useAction, useLoad } from "../ui";
+import { AiReview } from "../AiReview";
 
 export function Kontrol({ ctx, selected }: { ctx: Ctx; selected?: string }) {
   const [obs] = useLoad<Obligation[]>(() => api("/compliance/obligations"), [], ctx.notify);
@@ -115,6 +116,7 @@ export function EvidenceRow({ e, ctx, onDone }: { e: Evidence; ctx: Ctx; onDone:
   return <div className="evidence">
     <div className="grow"><b>{e.filename}</b> <Status s={e.state} />
       <div className="small muted">{e.description ? `${e.description} · ` : ""}{e.uploaded_by} · {fmtDate(e.uploaded_at)} · sha256 {e.sha256.slice(0, 10)}…</div>
+      <AiReview r={e.ai_review} />
       {e.review_rationale && <div className="small">Tinjauan {e.reviewed_by}: {e.review_rationale}</div>}
       {can(ctx.me.role, "evidence_review") && e.state === "SUBMITTED" && <div className="row" style={{ marginTop: 6 }}>
         <input className="grow" value={why} onChange={x => setWhy(x.target.value)} placeholder="Rasional tinjauan (wajib)" />
@@ -146,6 +148,7 @@ export function Asesmen({ ctx }: { ctx: Ctx }) {
       </li>)}</ul> : <Empty>Tidak ada asesmen yang menunggu sign-off.</Empty>}
     </section>
     <section className="panel"><h2>Riwayat asesmen</h2>
+
       {rows?.length ? <div className="tablewrap"><table className="data"><thead><tr><th>Kontrol</th><th>Desain</th><th>Operasional</th><th>Asesor</th><th>Sign-off</th><th>Status</th></tr></thead>
         <tbody>{rows.map(a => <tr key={a.id} className="clickable" onClick={() => ctx.go(`kontrol/${a.control_id}`)}><td>{a.control}</td><td><Status s={a.design_result} /></td><td><Status s={a.operating_result} /></td>
           <td>{a.assessed_by}<div className="small muted">{fmtDate(a.assessed_at)}</div></td><td>{a.signed_off_by || "—"}</td><td><Status s={a.state} /></td></tr>)}</tbody></table></div> : <Empty>Belum ada asesmen.</Empty>}

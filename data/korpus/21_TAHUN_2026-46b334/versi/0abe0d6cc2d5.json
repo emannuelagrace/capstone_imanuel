@@ -934,7 +934,7 @@
   ],
   "retrieved_at": "2026-12-15T06:39:40.250902+00:00",
   "sha256": "0abe0d6cc2d5c140d634d722f9aa096b15c37e0948b73860a70ee9a04c7fe6ef",
-  "state": "SEGMENTED_DRAFT",
+  "state": "PUBLISHED",
   "storage_key": "crawl/4146210ae7694f5d9c5b43447bf6a054.pdf",
-  "updated_at": "2026-12-15T06:39:43.389966+00:00"
+  "updated_at": "2026-12-18T05:36:40.857046+00:00"
 }

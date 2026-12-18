@@ -76,7 +76,8 @@ def workspace(db: Session = Depends(get_db), user: AppUser = Depends(MINE)):
             ORDER BY d.canonical_number, p.number_label"""), {"c": c.id}).all()]
         # riwayat bukti terbaru: pemilik melihat status tiap bukti dan alasan penolakan, bukan hanya hitungan
         evidence_items = [{"id": str(e.id), "filename": e.filename, "description": e.description, "state": e.state,
-                           "uploaded_at": iso(e.uploaded_at), "review_rationale": e.review_rationale}
+                           "uploaded_at": iso(e.uploaded_at), "review_rationale": e.review_rationale,
+                           "ai_review": e.ai_review}
                           for e in db.scalars(select(Evidence).where(Evidence.control_id == c.id)
                                               .order_by(Evidence.uploaded_at.desc()).limit(5))]
         sa = db.scalars(select(ControlSelfAssessment).where(ControlSelfAssessment.control_id == c.id)

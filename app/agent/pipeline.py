@@ -24,6 +24,7 @@ from app.shared.config import settings
 from app.shared.database import SessionLocal
 from app.shared.errors import AppError
 from app.shared.storage import get_object
+from app.agent.precheck import screen
 
 logger = logging.getLogger("rcip.agent")
 AGENT_USERNAME = "ai.agent"
@@ -235,24 +236,11 @@ def stage_evidence(db: Session, agent: AppUser, limit: int) -> dict:
     out = Counter()
     for ev in db.scalars(select(Evidence).where(Evidence.state == "SUBMITTED", Evidence.ai_review.is_(None),
                                                 Evidence.control_id.is_not(None)).limit(limit)):
-        ctl = db.get(Control, ev.control_id)
-        ob = db.scalar(select(Obligation).join(ObligationControlMap, ObligationControlMap.obligation_id == Obligation.id)
-                       .where(ObligationControlMap.control_id == ctl.id).limit(1))
-        excerpt = ""
-        if settings.AGENT_SEND_EVIDENCE_TEXT:  # default mati: hanya metadata yang dikirim
-            raw = get_object(ev.object_key)
-            if raw:
-                excerpt = raw[:3000].decode("utf-8", "ignore")
         try:
-            r = llm.ask_json(db, "evidence_prechecker",
-                             P.evidence_prompt(ctl.title, ob.plain_language_summary if ob else "-",
-                                               ob.required_evidence if ob else "-", ev.filename,
-                                               ev.description or "", excerpt), P.EvidenceCheck)
+            screen(db, ev)
+            out["prechecked"] += 1
         except ValueError:
             out["rejected_by_guard"] += 1
-            continue
-        ev.ai_review = {**r.model_dump(), "model": settings.LLM_MODEL_NAME}
-        out["prechecked"] += 1
     return dict(out)
 
 
