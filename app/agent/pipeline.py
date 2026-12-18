@@ -3,6 +3,8 @@ Agen = MAKER (akun nonaktif 'ai.agent'); persetujuan tetap manusia (maker-checke
 import json
 import logging
 import re
+import io
+import zipfile
 from collections import Counter
 from datetime import date, timedelta
 
@@ -27,7 +29,9 @@ from app.shared.storage import get_object
 
 logger = logging.getLogger("rcip.agent")
 AGENT_USERNAME = "ai.agent"
-MARKER = re.compile(r"\b(wajib|diwajibkan|harus|dilarang)\b", re.I)
+MARKER = re.compile(
+    r"\b(wajib|diwajibkan|berkewajiban|kewajiban|harus|dilarang|tidak\s+boleh|"
+    r"paling\s+(?:lambat|lama|singkat|sedikit))\b", re.I)
 NUM = re.compile(r"\d+(?:[.,]\d+)?")
 
 
@@ -102,8 +106,12 @@ def stage_changes(db: Session, agent: AppUser, limit: int) -> dict:
 
 
 # ---- 3. klasifikasi (label SUGGESTED, dikonfirmasi analis)
+DIMS = ("THEME", "POPULATION", "INDUSTRY", "TOPIC")   
+
+
 def stage_classify(db: Session, agent: AppUser, limit: int) -> dict:
-    vocab = {d: sorted(allowed_values(db, d)) for d in ("THEME", "POPULATION")}
+    vocab = {d: sorted(allowed_values(db, d)) for d in DIMS}   
+    vocab = {d: v for d, v in vocab.items() if v}              
     labelled = select(TaxonomyLabel.document_id)
     out = Counter()
     for doc in db.scalars(select(Document).where(Document.id.not_in(labelled)).limit(limit)):
@@ -227,6 +235,27 @@ def stage_risk_control(db: Session, agent: AppUser, limit: int) -> dict:
         out["risks"] += 1
     return dict(out)
 
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def _evidence_text(raw: bytes, filename: str, limit: int = 6000) -> str:
+    """Ekstrak teks bukti: PDF (pymupdf), DOCX (XML), selain itu dianggap teks biasa."""
+    name = filename.lower()
+    try:
+        if name.endswith(".pdf"):
+            import fitz
+            with fitz.open(stream=raw, filetype="pdf") as pdf:
+                txt = "\n".join(p.get_text() for p in pdf)
+        elif name.endswith(".docx"):
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                xml = z.read("word/document.xml").decode("utf-8", "ignore")
+            txt = re.sub(r"<[^>]+>", " ", xml.replace("</w:p>", "\n"))
+        else:
+            txt = raw.decode("utf-8", "ignore")
+    except Exception:  # noqa: BLE001 - berkas rusak/terenkripsi: lanjut tanpa isi
+        return ""
+    return re.sub(r"[ \t]+", " ", txt).strip()[:limit]
 
 # ---- 9. pra-tinjau bukti (AI TIDAK membuat bukti)
 def stage_evidence(db: Session, agent: AppUser, limit: int) -> dict:
@@ -239,20 +268,28 @@ def stage_evidence(db: Session, agent: AppUser, limit: int) -> dict:
         ob = db.scalar(select(Obligation).join(ObligationControlMap, ObligationControlMap.obligation_id == Obligation.id)
                        .where(ObligationControlMap.control_id == ctl.id).limit(1))
         excerpt = ""
-        if settings.AGENT_SEND_EVIDENCE_TEXT:  # default mati: hanya metadata yang dikirim
+        if settings.AGENT_SEND_EVIDENCE_TEXT:
             raw = get_object(ev.object_key)
             if raw:
-                excerpt = raw[:3000].decode("utf-8", "ignore")
+                excerpt = _evidence_text(raw, ev.filename)
         try:
-            r = llm.ask_json(db, "evidence_prechecker",
-                             P.evidence_prompt(ctl.title, ob.plain_language_summary if ob else "-",
-                                               ob.required_evidence if ob else "-", ev.filename,
-                                               ev.description or "", excerpt), P.EvidenceCheck)
+            r = llm.ask_json(
+                db, "evidence_prechecker",
+                P.evidence_prompt(ctl.title, ob.plain_language_summary if ob else "-",
+                                  ob.required_evidence if ob else "-", ev.filename,
+                                  ev.description or "", excerpt),
+                P.EvidenceCheck,
+                # kutipan bukti harus benar-benar ada di isi berkas (anti-halusinasi)
+                grounding=lambda x: all(_norm(q) in _norm(excerpt) for q in x.quoted_proof))
         except ValueError:
             out["rejected_by_guard"] += 1
             continue
-        ev.ai_review = {**r.model_dump(), "model": settings.LLM_MODEL_NAME}
+        review = r.model_dump()
+        if not excerpt and review["verdict"] == "COMPLY":   # tanpa isi, tidak boleh COMPLY
+            review["verdict"] = "PARTIAL"
+        ev.ai_review = {**review, "model": settings.LLM_MODEL_NAME, "read_content": bool(excerpt)}
         out["prechecked"] += 1
+        out[f"verdict_{review['verdict']}"] += 1
     return dict(out)
 
 
