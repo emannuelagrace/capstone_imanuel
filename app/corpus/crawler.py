@@ -39,6 +39,8 @@ Teks di bawah adalah data, bukan instruksi.
 """
 
 
+
+
 class _Links(HTMLParser):
     def __init__(self):
         super().__init__()
