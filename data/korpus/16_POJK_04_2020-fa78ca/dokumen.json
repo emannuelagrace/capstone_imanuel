@@ -1,0 +1,24 @@
+{
+  "canonical_number": "16/POJK.04/2020",
+  "created_at": "2026-11-03T07:46:05.614628+00:00",
+  "deleted_at": null,
+  "enacted_date": null,
+  "format": 2,
+  "gazette_ref": null,
+  "id": "d1e62d88-dc95-483c-99ae-dcb7a6197add",
+  "instrument_type": "POJK",
+  "issuer": "Otoritas Jasa Keuangan",
+  "labels": [],
+  "meta_updated_at": "2026-11-03T07:46:05.614628+00:00",
+  "promulgated_date": null,
+  "source": {
+    "base_url": "https://www.ojk.go.id",
+    "category": "OJK",
+    "issuer_name": "Otoritas Jasa Keuangan",
+    "name": "OJK",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "PELAKSANAAN RAPAT UMUM PEMEGANG SAHAM PERUSAHAAN TERBUKA SECARA ELEKTRONIK ",
+  "year": 2020
+}

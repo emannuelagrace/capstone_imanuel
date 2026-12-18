@@ -27,10 +27,16 @@ export function Autopilot({ ctx }: { ctx: Ctx }) {
     <section className="panel">
       <div className="between">
         <div><h2>Jalankan agen</h2><AiBadge /></div>
-        <button className="btn primary" disabled={busy || active}
-          onClick={() => run(() => api("/agent/run", { body: {} }), "Agen dijalankan di latar belakang.")}>
-          {active ? <><span className="spinner" aria-hidden="true" /> Agen bekerja…</> : "Jalankan sekarang"}
-        </button>
+                <div className="row" style={{ gap: 8 }}>
+          <button className="btn primary" disabled={busy || active}
+            onClick={() => run(() => api("/agent/run", { body: { stages: ["publish", "changes", "classify", "applicability", "obligations", "risk_control", "evidence", "assessment", "findings", "report"] } }), "Tahap AI dijalankan di latar belakang.")}>
+            {active ? <><span className="spinner" aria-hidden="true" /> Agen bekerja…</> : "Jalankan tahap AI"}
+          </button>
+          <button className="btn" disabled={busy || active}
+            onClick={() => run(() => api("/agent/run", { body: {} }), "Agen dijalankan (termasuk tarik dokumen).")}>
+            Tarik dokumen + semua tahap
+          </button>
+        </div>
       </div>
       <p className="small muted">Berjalan otomatis tiap 6 jam (Celery beat). Tahap yang gagal atau LLM mati dilewati tanpa menghentikan tahap lain.</p>
     </section>

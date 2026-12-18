@@ -26,6 +26,7 @@ from app.shared.config import settings
 from app.shared.database import SessionLocal
 from app.shared.errors import AppError
 from app.shared.storage import get_object
+from app.agent.precheck import screen
 
 logger = logging.getLogger("rcip.agent")
 AGENT_USERNAME = "ai.agent"
@@ -264,6 +265,11 @@ def stage_evidence(db: Session, agent: AppUser, limit: int) -> dict:
     out = Counter()
     for ev in db.scalars(select(Evidence).where(Evidence.state == "SUBMITTED", Evidence.ai_review.is_(None),
                                                 Evidence.control_id.is_not(None)).limit(limit)):
+        try:
+            screen(db, ev)
+            out["prechecked"] += 1
+        except ValueError:
+            out["rejected_by_guard"] += 1
         ctl = db.get(Control, ev.control_id)
         ob = db.scalar(select(Obligation).join(ObligationControlMap, ObligationControlMap.obligation_id == Obligation.id)
                        .where(ObligationControlMap.control_id == ctl.id).limit(1))

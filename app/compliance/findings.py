@@ -173,7 +173,8 @@ def _evidence_dto(e: Evidence, names: dict) -> dict:
             "size_bytes": e.size_bytes, "state": e.state, "uploaded_by": names.get(sid(e.uploaded_by)),
             "uploaded_at": iso(e.uploaded_at), "reviewed_by": names.get(sid(e.reviewed_by)),
             "reviewed_at": iso(e.reviewed_at), "review_rationale": e.review_rationale,
-            "control_id": sid(e.control_id), "remediation_action_id": sid(e.remediation_action_id)}
+            "control_id": sid(e.control_id), "remediation_action_id": sid(e.remediation_action_id),
+            "ai_review": e.ai_review}
 
 
 def finding_dto(db: Session, f: Finding, names: dict, with_actions: bool = True) -> dict:

@@ -3910,7 +3910,7 @@
   ],
   "retrieved_at": "2026-12-15T06:27:10.248020+00:00",
   "sha256": "da97464626d2abf0ae8f90a7b3f7f2f13b46d21e05fa9cb85451c808f7bd3d15",
-  "state": "SEGMENTED_DRAFT",
+  "state": "PUBLISHED",
   "storage_key": "crawl/8fb046249f3c4f0495b9560c55fece0a.pdf",
-  "updated_at": "2026-12-15T06:27:15.791488+00:00"
+  "updated_at": "2026-12-18T05:36:40.054078+00:00"
 }

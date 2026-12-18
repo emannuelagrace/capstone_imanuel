@@ -2,8 +2,9 @@ import { useState } from "react";
 import { api } from "../api";
 import type { Ctx } from "../ui";
 import { Empty, PageHead, Sev, Status, fmtDate, inDays, useAction, useLoad } from "../ui";
+import { AiReview } from "../AiReview";
 
-type Ev = { id: string; filename: string; description: string | null; state: string; uploaded_at: string | null; review_rationale: string | null };
+type Ev = { id: string; filename: string; description: string | null; state: string; uploaded_at: string | null; review_rationale: string | null; ai_review?: import("../AiReview").AiReviewData | null };
 type OwnedControl = {
   id: string; title: string; source_changed: boolean; status: "NEEDS_EVIDENCE" | "PENDING_REVIEW" | "ACCEPTED" | "EFFECTIVE";
   signed_off_at: string | null; evidence: { total: number; accepted: number; pending: number; rejected: number };
@@ -138,6 +139,12 @@ function ControlCard({ c, ctx, onDone }: { c: OwnedControl; ctx: Ctx; onDone: ()
         <div className="between"><span className="small">{e.filename}</span><Status s={e.state} /></div>
         <div className="small muted">{e.description || "tanpa keterangan"} · {fmtDate(e.uploaded_at)}</div>
         {e.state === "REJECTED" && e.review_rationale && <div className="small" style={{ color: "var(--red)" }}>Alasan ditolak: {e.review_rationale}</div>}
+        <ul className="list" style={{ marginTop: 6 }}>{c.evidence_items.map(e => <li key={e.id}>
+        <div className="between"><span className="small">{e.filename}</span><Status s={e.state} /></div>
+        <div className="small muted">{e.description || "tanpa keterangan"} · {fmtDate(e.uploaded_at)}</div>
+        {e.state === "REJECTED" && e.review_rationale && <div className="small" style={{ color: "var(--red)" }}>Alasan ditolak: {e.review_rationale}</div>}
+        <AiReview r={e.ai_review} />      {/* <-- tambah ini */}
+      </li>)}</ul>
       </li>)}</ul>
     </details>}
 
