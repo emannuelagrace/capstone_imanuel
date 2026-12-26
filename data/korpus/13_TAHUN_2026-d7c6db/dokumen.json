@@ -8,7 +8,15 @@
   "id": "ea9bf048-ddeb-464d-9ae0-4888d429d3e6",
   "instrument_type": "REGULASI",
   "issuer": "JDIH Nasional",
-  "labels": [],
+  "labels": [
+    {
+      "dimension": "THEME",
+      "reason": "Regulasi mengatur prosedur, koordinasi, dan pengawasan perdagangan karbon serta mekanisme offset, yang merupakan aspek tata kelola sektor energi (keyakinan 0.85)",
+      "source": "LLM",
+      "state": "SUGGESTED",
+      "value": "Tata kelola"
+    }
+  ],
   "meta_updated_at": "2026-12-15T06:27:59.110512+00:00",
   "promulgated_date": null,
   "source": {

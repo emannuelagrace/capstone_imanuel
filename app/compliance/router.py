@@ -1,6 +1,6 @@
 from datetime import date, timedelta
-from typing import Optional
-
+from typing import Literal, Optional
+from app.copilot.drafts import make_draft
 from fastapi import APIRouter, Depends, File, Form, UploadFile, BackgroundTasks
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -44,6 +44,7 @@ class ProfileIn(BaseModel):
     entity_type: str
     licenses: list[str] = []
     business_lines: list[str] = []
+    attributes: dict[str, str] = {}
 
 
 class ExtractIn(BaseModel):
@@ -324,7 +325,7 @@ def legal_queue(db: Session = Depends(get_db),
                 user: AppUser = Depends(require("change_review", "R", only=[AppRole.LEGAL_REVIEWER]))):
     """Antrian Peninjau Hukum: semua eskalasi yang menunggu posisi hukum, dikumpulkan di satu tempat
     (tinjauan perubahan ESCALATED, keputusan keberlakuan PENDING_LEGAL, kewajiban PENDING_LEGAL)."""
-    from app.compliance.models import ApplicabilityDecision
+    from app.compliance.models import ApplicabilityDecision, ControlEvidenceMap, ObligationRiskMap
     from app.corpus.models import Change, ChangeSet
     docs = {d.id: d.canonical_number for d in db.scalars(select(Document))}
     changes = []
@@ -372,6 +373,9 @@ def decide(ob_id: str, body: DecisionIn, db: Session = Depends(get_db),
     db.commit()
     return ResponseWrapper(data={"id": str(ob.id), "state": ob.state})
 
+class DraftIn(BaseModel):
+    kind: str
+    document_number: str
 
 # ---------- risiko, kontrol, bukti, asesmen ----------
 class AssessmentIn(BaseModel):
@@ -382,6 +386,11 @@ class AssessmentIn(BaseModel):
     operating_rationale: Optional[str] = None
     result: Optional[ControlResult] = None
     notes: Optional[str] = None
+    period_start: Optional[date] = None
+    period_end: Optional[date] = None
+    scope: Optional[str] = None
+    risk_rating: Optional[Literal["HIGH", "MEDIUM", "LOW"]] = None
+    next_review_date: Optional[date] = None
 
 
 class SignoffIn(BaseModel):
@@ -422,8 +431,9 @@ def _assessment_dto(a: Assessment, names: dict, control: Optional[Control] = Non
             "assessed_by": names.get(sid(a.assessed_by)), "assessed_by_id": sid(a.assessed_by),
             "assessed_at": iso(a.assessed_at), "submitted_by": names.get(sid(a.submitted_by)),
             "submitted_at": iso(a.submitted_at), "signed_off_by": names.get(sid(a.signed_off_by)),
-            "signed_off_at": iso(a.signed_off_at), "return_reason": a.return_reason}
-
+            "signed_off_at": iso(a.signed_off_at), "return_reason": a.return_reason,
+            "period_start": iso(a.period_start), "period_end": iso(a.period_end), "scope": a.scope,
+            "risk_rating": a.risk_rating, "next_review_date": iso(a.next_review_date)}
 
 @router.get("/risks", response_model=ResponseWrapper[list])
 def list_risks(db: Session = Depends(get_db), _: AppUser = Depends(require("risk", "R"))):
@@ -434,6 +444,9 @@ def list_risks(db: Session = Depends(get_db), _: AppUser = Depends(require("risk
         "severity": r.severity, "obligation_summary": o.plain_language_summary,
     } for r, o in rows])
 
+@router.post("/draft", response_model=ResponseWrapper[dict])
+def draft(body: DraftIn, db: Session = Depends(get_db), user: AppUser = Depends(require("copilot_query", "X"))):
+    return ResponseWrapper(data=make_draft(db, body.kind, body.document_number.strip(), user))
 
 @router.get("/controls", response_model=ResponseWrapper[list])
 def list_controls(db: Session = Depends(get_db), user: AppUser = Depends(require("control_library", "R"))):
@@ -531,6 +544,23 @@ def map_control(ob_id: str, control_id: str, db: Session = Depends(get_db),
     db.commit()
     return ResponseWrapper(data={"obligation_id": str(ob.id), "control_id": str(ctl.id)})
 
+@router.post("/obligations/{ob_id}/risks/{risk_id}", response_model=ResponseWrapper[dict])
+def link_risk(ob_id: str, risk_id: str, db: Session = Depends(get_db), user: AppUser = Depends(require("risk", "U"))):
+    ob, risk = _get(db, Obligation, ob_id), _get(db, Risk, risk_id)
+    db.merge(ObligationRiskMap(obligation_id=ob.id, risk_id=risk.id))
+    audit(db, user.id, "RISK_LINKED", "obligation", ob.id, after={"risk_id": str(risk.id)})
+    db.commit()
+    return ResponseWrapper(data={"obligation_id": str(ob.id), "risk_id": str(risk.id)})
+
+
+@router.post("/controls/{control_id}/evidence/{evidence_id}/link", response_model=ResponseWrapper[dict])
+def link_evidence(control_id: str, evidence_id: str, db: Session = Depends(get_db),
+                  user: AppUser = Depends(require("control_library", "U"))):
+    ctl, ev = _get(db, Control, control_id), _get(db, Evidence, evidence_id)
+    db.merge(ControlEvidenceMap(control_id=ctl.id, evidence_id=ev.id))
+    audit(db, user.id, "EVIDENCE_LINKED", "control", ctl.id, after={"evidence_id": str(ev.id)})
+    db.commit()
+    return ResponseWrapper(data={"control_id": str(ctl.id), "evidence_id": str(ev.id)})
 
 @router.post("/controls/{control_id}/evidence", response_model=ResponseWrapper[dict])
 async def upload_evidence(control_id: str, bg: BackgroundTasks,
@@ -573,13 +603,17 @@ def assess(control_id: str, body: AssessmentIn, db: Session = Depends(get_db),
     if design == "INEFFECTIVE" and operating == "EFFECTIVE":
         raise AppError(422, "INCONSISTENT_CONCLUSION",
                        "Efektivitas operasional tidak boleh EFFECTIVE bila desain INEFFECTIVE")
-    if not db.scalar(select(Evidence.id).where(Evidence.control_id == ctl.id,
+    linked = select(ControlEvidenceMap.evidence_id).where(ControlEvidenceMap.control_id == ctl.id)
+    if not db.scalar(select(Evidence.id).where((Evidence.control_id == ctl.id) | Evidence.id.in_(linked),
                                                Evidence.state == EvidenceState.ACCEPTED.value).limit(1)):
         has_any = db.scalar(select(Evidence.id).where(Evidence.control_id == ctl.id).limit(1))
         raise AppError(409, "EVIDENCE_REQUIRED",
                        "Asesmen memerlukan minimal satu bukti yang sudah DITERIMA" if has_any
                        else "Asesmen memerlukan minimal satu bukti")
-    a = Assessment(control_id=ctl.id, result=operating if operating in {r.value for r in ControlResult} else design,
+    if body.period_start and body.period_end and body.period_end < body.period_start:
+        raise AppError(422, "INVALID_PERIOD", "Akhir periode asesmen mendahului awalnya")
+    a = Assessment(period_start=body.period_start, period_end=body.period_end, scope=body.scope,
+                   risk_rating=body.risk_rating, next_review_date=body.next_review_date, control_id=ctl.id, result=operating if operating in {r.value for r in ControlResult} else design,
                    notes=body.notes, design_result=design, operating_result=operating,
                    design_rationale=d_rat or "-", operating_rationale=o_rat or "-",
                    state=AssessmentState.CONCLUDED.value, assessed_by=user.id)

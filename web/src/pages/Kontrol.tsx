@@ -59,7 +59,7 @@ export function Kontrol({ ctx, selected }: { ctx: Ctx; selected?: string }) {
 function ControlDetail({ id, ctx, active, owners, onChange }: { id: string; ctx: Ctx; active: Obligation[]; owners: User[]; onChange: () => void }) {
   const [c, reload] = useLoad<any>(() => api(`/compliance/controls/${id}`), [id], ctx.notify);
   const [desc, setDesc] = useState("");
-  const [af, setAf] = useState({ design_result: "EFFECTIVE", operating_result: "EFFECTIVE", design_rationale: "", operating_rationale: "" });
+  const [af, setAf] = useState({ design_result: "EFFECTIVE", operating_result: "EFFECTIVE", design_rationale: "", operating_rationale: "", period_start: "", period_end: "", scope: "", risk_rating: "MEDIUM", next_review_date: "" });
   const { run, busy } = useAction(ctx.notify, () => { reload(); onChange(); });
   if (!c) return <div className="panel">Memuat…</div>;
   const role = ctx.me.role, officer = can(role, "assess");
@@ -102,8 +102,11 @@ function ControlDetail({ id, ctx, active, owners, onChange }: { id: string; ctx:
         <label className="field">Rasional desain<textarea value={af.design_rationale} onChange={e => setAf({ ...af, design_rationale: e.target.value })} /></label>
         <label className="field">Rasional operasional<textarea value={af.operating_rationale} onChange={e => setAf({ ...af, operating_rationale: e.target.value })} placeholder="mis. 18 dari 20 sampel sesuai" /></label>
         <span className="hint">Hasil sebagian efektif atau tidak efektif otomatis memunculkan temuan yang tertaut ke asesmen ini.</span>
-        <div><button className="btn primary" disabled={busy || !af.design_rationale || !af.operating_rationale || c.evidence_accepted === 0}
-          onClick={() => run(async () => { const r = await api(`/compliance/controls/${id}/assessments`, { body: af }); setAf({ ...af, design_rationale: "", operating_rationale: "" }); if (r.finding_id) ctx.notify("ok", "Asesmen dicatat dan temuan otomatis dibuat. Lihat Register temuan."); }, "Asesmen dicatat.")}>Simpan kesimpulan</button></div>
+        {([["period_start", "Awal periode", "date"], ["period_end", "Akhir periode", "date"], ["scope", "Ruang lingkup", "text"], ["next_review_date", "Tinjauan berikutnya", "date"]] as const).map(([k, label, type]) =>
+        <label className="field" key={k}>{label}<input type={type} value={af[k]} onChange={e => setAf({ ...af, [k]: e.target.value })} /></label>)}
+        <label className="field">Peringkat risiko<select value={af.risk_rating} onChange={e => setAf({ ...af, risk_rating: e.target.value })}>{["HIGH", "MEDIUM", "LOW"].map(x => <option key={x}>{x}</option>)}</select></label>
+        <div><button className="btn primary" disabled={busy || !af.design_rationale || !af.operating_rationale || c.evidence_accepted === 0}        
+          onClick={() => run(async () => { const r = await api(`/compliance/controls/${id}/assessments`, { body: Object.fromEntries(Object.entries(af).filter(([, v]) => v)) }); setAf({ ...af, design_rationale: "", operating_rationale: "" }); if (r.finding_id) ctx.notify("ok", "Asesmen dicatat dan temuan otomatis dibuat. Lihat Register temuan."); }, "Asesmen dicatat.")}>Simpan kesimpulan</button></div>
       </div>
     </div>}
   </section>;
@@ -139,6 +142,7 @@ export function Asesmen({ ctx }: { ctx: Ctx }) {
       {pending.length ? <ul className="list">{pending.map(a => <li key={a.id}>
         <div className="between"><div><div className="title">{a.control}</div><div className="sub">Asesor {a.assessed_by} · diajukan {a.submitted_by}</div></div>
           <div className="row">Desain <Status s={a.design_result} /> Operasional <Status s={a.operating_result} /></div></div>
+          <p className="small muted">Periode {a.period_start || "—"} s.d. {a.period_end || "—"} · lingkup {a.scope || "—"} · risiko {a.risk_rating || "—"} · tinjauan berikutnya {a.next_review_date || "—"}</p>
         <p className="small"><b>Rasional desain:</b> {a.design_rationale}<br /><b>Rasional operasional:</b> {a.operating_rationale}</p>
         {manager && <div className="row">
           <input className="grow" value={reason[a.id] || ""} onChange={e => setReason({ ...reason, [a.id]: e.target.value })} placeholder="Alasan (wajib bila dikembalikan)" />

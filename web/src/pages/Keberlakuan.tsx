@@ -11,6 +11,8 @@ const VL = Object.fromEntries(VALUES);
 const STEPS: [string, string][] = [["IN_ASSESSMENT", "Disusun"], ["PENDING_APPROVAL", "Menunggu persetujuan"], ["APPROVED", "Disetujui"]];
 const STATE_TXT: Record<string, string> = { IN_ASSESSMENT: "Disusun", PENDING_LEGAL: "Menunggu Peninjau Hukum", PENDING_APPROVAL: "Menunggu persetujuan",
   APPROVED: "Disetujui", REJECTED_TO_MAKER: "Dikembalikan", REVIEW_REQUIRED: "Perlu ditinjau ulang", SUPERSEDED: "Digantikan" };
+const ATTRS: [string, string][] = [["products", "Produk & layanan"], ["customer_types", "Jenis nasabah"], ["transaction_types", "Jenis transaksi"],
+  ["jurisdiction", "Yurisdiksi operasional"], ["channels", "Kanal layanan"], ["technology", "Teknologi"], ["materiality", "Materialitas"]];
 type Prov = { provision_version_id: string; number_label: string; text: string };
 
 export function Keberlakuan({ ctx }: { ctx: Ctx }) {
@@ -34,17 +36,20 @@ export function Keberlakuan({ ctx }: { ctx: Ctx }) {
 function Profile({ ctx, onChange }: { ctx: Ctx; onChange: () => void }) {
   const [profiles, reload] = useLoad<any[]>(() => api("/compliance/profiles"), [], ctx.notify);
   const [edit, setEdit] = useState(false), [lic, setLic] = useState(""), [why, setWhy] = useState("");
+  const [attrs, setAttrs] = useState<Record<string, string>>({});
   const { run, busy } = useAction(ctx.notify, () => { reload(); onChange(); setEdit(false); });
   const p = profiles?.[0];
   if (!p) return null;
   return <section className="panel"><div className="between"><div><h2>{p.organisation_name}</h2>
-    <p className="muted small" style={{ margin: "2px 0 0" }}>Profil v{p.version} · entitas {p.entity_type} · izin: {p.licenses.join(", ")} · lini: {p.business_lines.join(", ")}</p></div>
-    {can(ctx.me.role, "profile_update") && <button className="btn sm" onClick={() => { setEdit(!edit); setLic(p.licenses.join(", ")); }}>{edit ? "Batal" : "Ubah profil"}</button>}</div>
+     <p className="muted small" style={{ margin: "2px 0 0" }}>Profil v{p.version} · entitas {p.entity_type} · izin: {p.licenses.join(", ")} · lini: {p.business_lines.join(", ")}</p>
+     <p className="muted small">{ATTRS.filter(([k]) => p.attributes?.[k]).map(([k, l]) => `${l}: ${p.attributes[k]}`).join(" · ")}</p></div>
+    {can(ctx.me.role, "profile_update") && <button className="btn sm" onClick={() => { setEdit(!edit); setLic(p.licenses.join(", ")); setAttrs(p.attributes || {}); }}>{edit ? "Batal" : "Ubah profil"}</button>}</div>
     {edit && <div className="form" style={{ marginTop: 10 }}>
       <label className="field">Izin (pisahkan dengan koma)<input value={lic} onChange={e => setLic(e.target.value)} /></label>
+      {ATTRS.map(([k, l]) => <label className="field" key={k}>{l}<input value={attrs[k] || ""} onChange={e => setAttrs({ ...attrs, [k]: e.target.value })} /></label>)}
       <label className="field">Justifikasi<input value={why} onChange={e => setWhy(e.target.value)} /></label>
       <span className="hint">Keputusan yang disetujui dan bersandar pada atribut yang berubah akan ditandai Perlu ditinjau ulang (E7.1).</span>
-      <div><button className="btn primary" disabled={busy || !why} onClick={() => run(async () => { const r = await api(`/compliance/profiles/${p.id}`, { method: "PUT", body: { licenses: lic.split(",").map(x => x.trim()).filter(Boolean), justification: why } }); ctx.notify("ok", `Profil v${r.version}; ${r.flagged_decisions.length} keputusan ditandai untuk ditinjau.`); })}>Simpan profil</button></div>
+      <div><button className="btn primary" disabled={busy || !why} onClick={() => run(async () => { const r = await api(`/compliance/profiles/${p.id}`, { method: "PUT", body: { licenses: lic.split(",").map(x => x.trim()).filter(Boolean), attributes: attrs, justification: why } }); ctx.notify("ok", `Profil v${r.version}; ${r.flagged_decisions.length} keputusan ditandai untuk ditinjau.`); })}>Simpan profil</button></div>
     </div>}
   </section>;
 }

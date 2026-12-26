@@ -26,7 +26,8 @@ CHECKS = {
     "Bukti ACCEPTED tanpa rasional": "SELECT id FROM compliance.evidence WHERE state='ACCEPTED' AND (review_rationale IS NULL OR review_rationale='')",
     "Asesmen SIGNED_OFF oleh asesor sendiri": "SELECT id FROM compliance.assessment WHERE state='SIGNED_OFF' AND (signed_off_by IS NULL OR signed_off_by=assessed_by)",
     "Asesmen tanpa bukti ACCEPTED pada kontrol": """SELECT a.id FROM compliance.assessment a WHERE NOT EXISTS
-        (SELECT 1 FROM compliance.evidence e WHERE e.control_id=a.control_id AND e.state='ACCEPTED')
+        (SELECT 1 FROM compliance.evidence e WHERE e.state='ACCEPTED' AND (e.control_id=a.control_id
+        OR e.id IN (SELECT m.evidence_id FROM compliance.control_evidence_map m WHERE m.control_id=a.control_id)))
         AND a.design_rationale NOT LIKE 'Dimigrasikan%'""",
     "Laporan ISSUED/SUPERSEDED tanpa penerbit berbeda": """SELECT id FROM compliance.compliance_report WHERE state IN ('ISSUED','SUPERSEDED')
         AND (issued_by IS NULL OR (issued_by = generated_by AND disclaimer_version <> 'legacy'))""",

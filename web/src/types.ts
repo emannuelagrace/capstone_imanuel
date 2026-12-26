@@ -46,7 +46,7 @@ export type Control = { id: string; risk_id?: string | null; risk_title?: string
   evidence_pending: number; source_changed?: boolean; latest_assessment?: string | null; latest_assessment_state?: string | null; latest_assessment_id?: string | null };
 export type Evidence = { id: string; filename: string; description?: string | null; sha256: string; size_bytes?: number | null; ai_review?: import("./AiReview").AiReviewData | null;
   state: string; uploaded_by?: string; uploaded_at?: string; reviewed_by?: string | null; review_rationale?: string |  null };
-export type Assessment = { id: string; control_id: string; control?: string | null; state: string; result: string;
+export type Assessment = { period_start?: string; period_end?: string; scope?: string; risk_rating?: string; next_review_date?: string; id: string; control_id: string; control?: string | null; state: string; result: string;
   design_result: string; operating_result: string; design_rationale: string; operating_rationale: string;
   assessed_by?: string; assessed_by_id?: string; assessed_at?: string; submitted_by?: string | null; signed_off_by?: string | null;
   signed_off_at?: string | null; return_reason?: string | null };

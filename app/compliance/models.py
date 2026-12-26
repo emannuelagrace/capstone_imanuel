@@ -45,6 +45,7 @@ class OrganisationProfile(Base):
     entity_type = Column(String, nullable=False)
     licenses = Column(JSONB, nullable=False, default=list)
     business_lines = Column(JSONB, nullable=False, default=list)
+    attributes = Column(JSONB, nullable=False, default=dict)  
     version = Column(Integer, nullable=False, default=1)
 
 
@@ -139,6 +140,18 @@ class ObligationControlMap(Base):
     obligation_id = Column(U(), ForeignKey("compliance.obligation.id", ondelete="RESTRICT"), primary_key=True)
     control_id = Column(U(), ForeignKey("compliance.control.id", ondelete="RESTRICT"), primary_key=True)
 
+class ObligationRiskMap(Base):
+    __tablename__ = "obligation_risk_map"
+    __table_args__ = S
+    obligation_id = Column(U(), ForeignKey("compliance.obligation.id"), primary_key=True)
+    risk_id = Column(U(), ForeignKey("compliance.risk.id"), primary_key=True)
+
+
+class ControlEvidenceMap(Base):
+    __tablename__ = "control_evidence_map"
+    __table_args__ = S
+    control_id = Column(U(), ForeignKey("compliance.control.id"), primary_key=True)
+    evidence_id = Column(U(), ForeignKey("compliance.evidence.id"), primary_key=True)
 
 class Evidence(Base):
     __tablename__ = "evidence"
@@ -168,8 +181,18 @@ class Assessment(Base):
     result = Column(String, nullable=False)  # ringkasan = efektivitas operasional (kompatibel dgn versi lama)
     notes = Column(String)
     design_result = Column(String)
+    period_start = Column(Date)
+    period_end = Column(Date)
+    scope = Column(String)
+    risk_rating = Column(String)  # HIGH | MEDIUM | LOW
+    next_review_date = Column(Date)
     operating_result = Column(String)
     design_rationale = Column(String)
+    period_start = Column(Date)
+    period_end = Column(Date)
+    scope = Column(String)
+    risk_rating = Column(String)  # HIGH | MEDIUM | LOW
+    next_review_date = Column(Date)
     operating_rationale = Column(String)
     state = Column(String, nullable=False, default="CONCLUDED")
     assessed_by = Column(U(), ForeignKey("platform.app_user.id"))

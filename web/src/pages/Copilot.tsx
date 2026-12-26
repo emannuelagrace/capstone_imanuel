@@ -16,6 +16,7 @@ export function Copilot({ ctx }: { ctx: Ctx }) {
   // catatan untuk peninjau + status "sudah dikirim" untuk jawaban yang sedang tampil
   const [note, setNote] = useState(""), [sent, setSent] = useState(false);
   const reviewer = can(ctx.me.role, "copilot_review"), logReader = canReadCopilotLog(ctx.me.role);
+  <Drafts ctx={ctx} />
   // antrean tinjauan (Analis/Officer) dan riwayat tinjauan (semua peran yang boleh membaca log)
   const [queue, reloadQueue] = useLoad<Interaction[]>(() => reviewer ? api("/copilot/interactions?review=pending") : Promise.resolve([]), [], ctx.notify);
   const [log, reloadLog] = useLoad<Interaction[]>(() => logReader ? api("/copilot/interactions?limit=50") : Promise.resolve([]), [], ctx.notify);
@@ -78,6 +79,19 @@ export function Copilot({ ctx }: { ctx: Ctx }) {
       </aside>
     </div>
   </>;
+}
+const DRAFTS: [string, string][] = [["summary", "Ringkasan regulasi"], ["compare", "Perbandingan 2 versi"], ["obligations", "Kewajiban terkait"],
+  ["impact", "Analisis dampak"], ["memo", "Memo kepatuhan"], ["questions", "Pertanyaan asesmen"], ["remediation", "Rekomendasi remediasi"]];
+
+function Drafts({ ctx }: { ctx: Ctx }) {
+  const [kind, setKind] = useState("summary"), [doc, setDoc] = useState(""), [out, setOut] = useState("");
+  const { run, busy } = useAction(ctx.notify);
+  return <section className="panel"><h2>Susun draf</h2><div className="form">
+    <label className="field">Jenis draf<select value={kind} onChange={e => setKind(e.target.value)}>{DRAFTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+    <label className="field">Nomor regulasi<input value={doc} onChange={e => setDoc(e.target.value)} placeholder="persis seperti di Korpus" /></label>
+    <div><button className="btn" disabled={busy || !doc.trim()} onClick={() => run(async () => { setOut(""); setOut((await api("/copilot/draft", { body: { kind, document_number: doc } })).text); })}>Susun draf</button></div></div>
+    {out && <><AiBadge /><pre className="answer">{out}</pre></>}
+  </section>;
 }
 
 /** Satu permintaan tinjauan: pertanyaan, pasal yang diambil, dan formulir putusan.

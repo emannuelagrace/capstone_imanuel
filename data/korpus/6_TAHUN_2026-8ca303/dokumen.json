@@ -1,0 +1,24 @@
+{
+  "canonical_number": "6 TAHUN 2026",
+  "created_at": "2026-12-24T01:25:14.771937+00:00",
+  "deleted_at": null,
+  "enacted_date": null,
+  "format": 2,
+  "gazette_ref": null,
+  "id": "10edfc40-56b0-429e-8faf-987b8d5f0dae",
+  "instrument_type": "REGULASI",
+  "issuer": "JDIH Nasional",
+  "labels": [],
+  "meta_updated_at": "2026-12-24T01:25:14.771937+00:00",
+  "promulgated_date": null,
+  "source": {
+    "base_url": "https://peraturan.go.id",
+    "category": "PERATURAN_JDIH",
+    "issuer_name": "JDIH Nasional",
+    "name": "PERATURAN_JDIH",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "PENCABUTAN PERATURAN MENTERI KOORDINATOR BIDANG POLITIK, HUKUM, DAN KEAMANAN NOMOR 6 TAHUN 2021 TENTANG PETA PROSES BISNIS DI KEMENTERIAN KOORDINATOR BIDANG POLITIK, HUKUM, DAN KEAMANAN",
+  "year": 2026
+}

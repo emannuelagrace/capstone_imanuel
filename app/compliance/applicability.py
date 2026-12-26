@@ -73,6 +73,7 @@ class ProfileUpdateIn(BaseModel):
     licenses: Optional[list[str]] = None
     business_lines: Optional[list[str]] = None
     justification: str
+    attributes: Optional[dict[str, str]] = None
 
 
 def _profile(db: Session, profile_id: Optional[str]) -> OrganisationProfile:
@@ -147,7 +148,8 @@ def approved_decision_for(db: Session, dv_id, profile_id, pv_id=None) -> Optiona
 @router.get("/profiles", response_model=ResponseWrapper[list])
 def list_profiles(db: Session = Depends(get_db), _: AppUser = Depends(require("org_profile", "R"))):
     return ResponseWrapper(data=[{"id": str(p.id), "organisation_name": p.organisation_name, "entity_type": p.entity_type,
-                                  "licenses": p.licenses, "business_lines": p.business_lines, "version": p.version}
+                                 "licenses": p.licenses, "business_lines": p.business_lines, "version": p.version,
+                                 "attributes": p.attributes or {}}
                                  for p in db.scalars(select(OrganisationProfile))])
 
 
@@ -157,9 +159,10 @@ def update_profile(pid: str, body: ProfileUpdateIn, db: Session = Depends(get_db
     """E7.1: perubahan atribut profil → keputusan APPROVED yang bersandar padanya menjadi REVIEW_REQUIRED."""
     p = get_or_404(db, OrganisationProfile, pid)
     just = require_text(body.justification, "justification")
-    before = {"entity_type": p.entity_type, "licenses": p.licenses, "business_lines": p.business_lines, "version": p.version}
+    before = {"entity_type": p.entity_type, "licenses": p.licenses, "business_lines": p.business_lines,
+            "attributes": p.attributes, "version": p.version}
     changed = set()
-    for k in ("entity_type", "licenses", "business_lines"):
+    for k in ("entity_type", "licenses", "business_lines", "attributes"):
         v = getattr(body, k)
         if v is not None and v != getattr(p, k):
             setattr(p, k, v)
@@ -170,7 +173,8 @@ def update_profile(pid: str, body: ProfileUpdateIn, db: Session = Depends(get_db
     flagged = []
     for d in db.scalars(select(ApplicabilityDecision).where(ApplicabilityDecision.profile_id == p.id,
                                                             ApplicabilityDecision.state == "APPROVED")):
-        if changed & set((d.relied_upon_attributes or {}).keys()):
+          # keputusan lama belum mencatat atribut tambahan, jadi perubahannya menandai semua keputusan
+          if "attributes" in changed or changed & set((d.relied_upon_attributes or {}).keys()):
             d.state = "REVIEW_REQUIRED"
             flagged.append(str(d.id))
             audit(db, user.id, "APPLICABILITY_REVIEW_REQUIRED", "applicability_decision", d.id,
