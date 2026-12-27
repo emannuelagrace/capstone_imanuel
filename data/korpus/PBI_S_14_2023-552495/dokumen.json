@@ -2,9 +2,12 @@
   "canonical_number": "PBI S-14/2023",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2024-08-05",
   "format": 2,
+  "gazette_ref": null,
   "id": "6cd66193-c746-4f59-9b49-4e15e2add909",
   "instrument_type": "PBI",
+  "is_synthetic": true,
   "issuer": "Bank Indonesia",
   "labels": [
     {
@@ -15,6 +18,8 @@
       "value": "Bank umum"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2024-08-07",
   "source": {
     "base_url": "https://www.bi.go.id",
     "category": "BANK_INDONESIA",
@@ -23,5 +28,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Transparansi Suku Bunga Dasar Kredit Bank Umum"
+  "title_id": "Transparansi Suku Bunga Dasar Kredit Bank Umum",
+  "unverified_source": false,
+  "year": null
 }

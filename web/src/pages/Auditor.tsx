@@ -1,215 +1,45 @@
 import { useState } from "react";
 import { api, download } from "../api";
+import { CHECKS } from "../en";
 import type { Ctx } from "../ui";
-import { Empty, PageHead, Status, fmtDate, fmtTime, useAction, useLoad } from "../ui";
+import { Check, Dialog, Empty, Facts, Kpi, Note, PageHead, Select, Sev, Status, Table, Tabs, Text, Waiting, fmtDate, fmtTime, plural, stateLabel, useAction, useLoad, vocab } from "../ui";
+import { words } from "./Audit";
 
-const TABS: [string, string][] = [
-  ["trace", "Ketertelusuran"],
-  ["evidence", "Bukti & Integritas"],
-  ["complete", "Kelengkapan Jejak Audit"],
-  ["governance", "Tata Kelola & Log AI"],
-];
-const STATUS_TONE: Record<string, string> = { PASS: "green", WARN: "amber", FAIL: "red" };
+type Tab = "trace" | "evidence" | "complete" | "ai" | "approvals" | "events";
+const RESULT: Record<string, [string, string]> = { PASS: ["Passed", "green"], WARN: ["Warning", "amber"], FAIL: ["Failed", "red"] }, VERDICT: Record<string, string> = { CONFIRMED: "Confirmed", CORRECTED: "Corrected", REJECTED: "Not usable", PENDING: "Waiting for review", REQUESTED: "Waiting for review" };
 
+/** Read-only workspace of the Internal Auditor (FRD FR-GOV). */
 export function Auditor({ ctx }: { ctx: Ctx }) {
-  const [tab, setTab] = useState("trace");
-  const [ov] = useLoad<any>(() => api("/compliance/auditor/overview"), [], ctx.notify);
-  return <>
-    <PageHead crumbs="Laporan & Audit" title="Ruang kerja auditor"
-      intro="Telusuri rantai pasal → kewajiban → kontrol → bukti → temuan → laporan ke dua arah, verifikasi integritas bukti, dan periksa kelengkapan jejak audit serta tata kelola AI. Akses hanya baca.">
-      <button className="btn" onClick={() => download("/audit/export", "rcip_audit_trail.csv").catch(e => ctx.notify("error", e.message))}>Ekspor jejak audit (CSV)</button>
-    </PageHead>
-    {ov && <div className="kpi-grid">
-      <div className="kpi"><span className="kpi-label">Event audit</span><b className="kpi-value">{ov.audit_events}</b><span className="kpi-note">{ov.audit_events_30d} dalam 30 hari</span></div>
-      <div className="kpi"><span className="kpi-label">Persetujuan maker-checker</span><b className="kpi-value">{ov.approvals}</b><span className="kpi-note">{ov.obligations_active} kewajiban aktif</span></div>
-      <div className="kpi"><span className="kpi-label">Bukti</span><b className="kpi-value">{Object.values(ov.evidence_by_state as Record<string, number>).reduce((a, b) => a + b, 0)}</b>
-        <span className="kpi-note">{Object.entries(ov.evidence_by_state).map(([k, v]) => `${k} ${v}`).join(" · ") || "—"}</span></div>
-      <div className="kpi"><span className="kpi-label">Panggilan AI</span><b className="kpi-value">{ov.ai_calls}</b><span className="kpi-note">{ov.ai_calls_low_grounding} gagal skema/grounding</span></div>
-    </div>}
-    <div className="tabs" role="tablist">{TABS.map(([k, l]) => <button key={k} role="tab" className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
-    {tab === "trace" && <Trace ctx={ctx} />}
-    {tab === "evidence" && <EvidenceTab ctx={ctx} />}
-    {tab === "complete" && <Completeness ctx={ctx} />}
-    {tab === "governance" && <GovernanceTab ctx={ctx} />}
-  </>;
+  const [tab, setTab] = useState<Tab>("trace"), [ov] = useLoad<any>(() => api("/compliance/auditor/overview"), [], ctx.notify), sum = (x?: Record<string, number>) => Object.values(x || {}).reduce((a, b) => a + b, 0);
+  return <><PageHead title="Auditor workspace" intro="Trace any result back to its provision, check that evidence files are unchanged, and review how AI output was handled. Access is read-only."><button className="btn" onClick={() => download("/audit/export", "rcip-audit-trail.csv").then(() => ctx.notify("ok", "File downloaded.")).catch(e => ctx.notify("error", e.message))}>Export audit trail</button></PageHead>
+    {ov && <div className="kpis"><Kpi label="Audit events" value={ov.audit_events} note={`${ov.audit_events_30d} in the last 30 days`} /><Kpi label="Approvals" value={ov.approvals} note={plural(ov.obligations_active, "active obligation")} /><Kpi label="Evidence files" value={sum(ov.evidence_by_state)} note={`${ov.evidence_by_state?.ACCEPTED || 0} accepted`} /><Kpi label="AI calls" value={ov.ai_calls} note={`${ov.ai_calls_low_grounding} failed a check`} /></div>}
+    <section className="panel flush"><Tabs<Tab> value={tab} onChange={setTab} items={[["trace", "Traceability"], ["evidence", "Evidence integrity"], ["complete", "Completeness"], ["ai", "AI log"], ["approvals", "Approvals"], ["events", "Recent events"]]} />{tab === "trace" ? <Trace ctx={ctx} /> : tab === "evidence" ? <EvidenceTab ctx={ctx} /> : tab === "complete" ? <Completeness ctx={ctx} /> : tab === "ai" ? <AiLog ctx={ctx} /> : <Governance ctx={ctx} kind={tab} />}</section></>;
 }
-
 function Trace({ ctx }: { ctx: Ctx }) {
-  const [reports] = useLoad<any[]>(() => api("/compliance/auditor/reports"), [], ctx.notify);
-  const [rid, setRid] = useState("");
-  const [rt, setRt] = useState<any>(null);
-  const [obs] = useLoad<any[]>(() => api("/compliance/obligations"), [], ctx.notify);
-  const [pv, setPv] = useState<any>(null);
-  const [searchOb, setSearchOb] = useState("");
-  const rep = useAction(ctx.notify);
-  const fwd = useAction(ctx.notify);
-
-  const filteredObs = (obs || []).filter((o: any) => {
-    if (!searchOb.trim()) return true;
-    const kw = searchOb.toLowerCase();
-    return (o.summary || "").toLowerCase().includes(kw) ||
-           (o.citation?.canonical_number || "").toLowerCase().includes(kw) ||
-           (o.citation?.number_label || "").toLowerCase().includes(kw);
-  });
-
-  return <div className="cols-even">
-    <section className="panel">
-      <header><div><h2>Laporan → pasal sumber</h2><p>Arah mundur: setiap butir laporan diresolusi ke versi peraturan terbit.</p></div></header>
-      <div className="row"><select className="grow" value={rid} onChange={e => setRid(e.target.value)} aria-label="Pilih laporan">
-        <option value="">Pilih laporan…</option>{(reports || []).map(r => <option key={r.id} value={r.id}>{r.title} · {r.state}</option>)}</select>
-        <button className="btn primary" disabled={!rid || rep.busy} onClick={() => rep.run(async () => setRt(await api(`/compliance/auditor/trace/report/${rid}`)))}>Telusuri</button></div>
-      {rt && <>
-        <p className="small" style={{ marginTop: 12 }}><b>{rt.total}</b> butir · <span style={{ color: rt.unresolved ? "var(--red)" : "var(--green)" }}>{rt.unresolved} tidak terresolusi</span> · penanda keterlacakan laporan: {rt.traceability_flag ? "terverifikasi" : "tidak ada"}</p>
-        <div className="tablewrap"><table className="data"><thead><tr><th>Butir</th><th>Pasal sumber</th><th>Versi</th><th>Status</th></tr></thead>
-          <tbody>{rt.items.map((i: any) => <tr key={i.obligation_id}>
-            <td className="small">{(i.summary || "").slice(0, 80)}<div className="muted">{i.coverage}</div></td>
-            <td>{i.provision_version_id ? <button className="cite" onClick={() => ctx.openCite(i.provision_version_id)}>{i.canonical_number} {i.number_label}</button> : "—"}</td>
-            <td className="small">v{i.version_number ?? "?"}<div className="muted">{fmtDate(i.effective_date)}</div></td>
-            <td><span className={`badge ${i.resolved ? "green" : "red"}`}>{i.resolved ? "terresolusi" : i.version_state}</span></td></tr>)}</tbody></table></div></>}
-    </section>
-    <section className="panel">
-      <header><div><h2>Pasal → status kepatuhan</h2><p>Arah maju: dari kewajiban ke persetujuan, kontrol, asesmen, bukti, dan temuan.</p></div></header>
-      <div className="row" style={{ marginBottom: 12 }}>
-        <input className="grow" value={searchOb} onChange={e => setSearchOb(e.target.value)} placeholder="Cari nomor peraturan, pasal, atau ringkasan kewajiban…" aria-label="Cari kewajiban" />
-      </div>
-      {filteredObs.length ? <ul className="list">{filteredObs.slice(0, 50).map((o: any) => <li key={o.id} className="between small">
-        <span>{(o.summary || "").slice(0, 75)}<div className="muted">{o.citation.canonical_number} {o.citation.number_label}</div></span>
-        <button className="btn sm" disabled={fwd.busy} onClick={() => fwd.run(async () => setPv(await api(`/compliance/auditor/trace/provision/${o.citation.provision_version_id}`)))}>Telusuri</button></li>)}</ul> : <Empty>Tidak ada kewajiban yang cocok.</Empty>}
-      {pv && <div className="verbatim" style={{ marginTop: 12 }}>
-        <div className="between"><b>{pv.citation.document.canonical_number} — {pv.citation.number_label}</b><span className={`badge ${pv.status === "EFFECTIVE" ? "green" : pv.status === "NO_CONTROL" ? "red" : "amber"}`}>{pv.status}</span></div>
-        {pv.obligations.map((c: any) => <div key={c.obligation.id} className="small" style={{ marginTop: 8 }}>
-          <b>{c.obligation.summary}</b> <Status s={c.obligation.state} />
-          <div className="muted">pemilik {c.obligation.owner || "—"} · validator {c.obligation.validator || "—"} · penyetuju {c.obligation.approver || "—"}{c.obligation.derived_from_ai ? " · draf AI" : ""}</div>
-          {c.approvals.map((a: any, i: number) => <div key={i} className="muted">titik {a.control_point}: {a.outcome} oleh {a.checker} (maker {a.maker}) · {fmtTime(a.decided_at)}</div>)}
-          {c.controls.map((k: any) => <div key={k.id}>Kontrol <b>{k.title}</b> ({k.owner || "tanpa pemilik"}): {k.latest_assessment ? `${k.latest_assessment.state} · desain ${k.latest_assessment.design_result || "—"} · operasi ${k.latest_assessment.operating_result || "—"}` : "belum diasesmen"} · bukti {k.evidence.accepted}/{k.evidence.total} diterima</div>)}
-          {c.findings.map((f: any) => <div key={f.id}>Temuan {f.severity}: {f.title} — {f.state} ({f.actions.length} tindakan)</div>)}
-        </div>)}
-        {!pv.obligations.length && <p className="small muted">Pasal ini belum melahirkan kewajiban.</p>}
-      </div>}
-    </section>
-  </div>;
+  const [dir, setDir] = useState("forward"), [q, setQ] = useState(""), [reports] = useLoad<any[]>(() => api("/compliance/auditor/reports"), [], ctx.notify), [obs] = useLoad<any[]>(() => api("/compliance/obligations"), [], ctx.notify), [rt, setRt] = useState<any>(null), [pv, setPv] = useState<any>(null), { run } = useAction(ctx.notify), t = q.trim().toLowerCase();
+  const list = (obs || []).filter(o => !t || `${o.summary} ${o.citation?.canonical_number} ${o.citation?.number_label}`.toLowerCase().includes(t));
+  return <><div className="filters"><Select label="Direction" empty={null} value={dir} onChange={setDir} options={[["forward", "From a provision to its results"], ["back", "From a report to its provisions"]]} />{dir === "forward" && <Text label="Search" value={q} onChange={setQ} placeholder="Number, Pasal, or summary" />}</div>
+    {dir === "forward" ? !obs ? <Waiting what="obligations" /> : <Table head={["Obligation", "Provision", "Status"]} empty="No obligation matches." rows={list.map(o => ({ id: o.id, main: o.summary || "No summary", open: () => run(async () => setPv(await api(`/compliance/auditor/trace/provision/${o.citation.provision_version_id}`))), cells: [`${o.citation.canonical_number} ${o.citation.number_label}`, <Status s={o.state} />] }))} /> : !reports ? <Waiting what="reports" /> : <Table head={["Report", "Status"]} empty="There are no reports yet." rows={reports.map(r => ({ id: r.id, main: r.title, open: () => run(async () => setRt({ title: r.title, ...await api(`/compliance/auditor/trace/report/${r.id}`) })), cells: [<Status s={r.state} />] }))} />}
+    {pv && <Dialog wide title={`${pv.citation.document.canonical_number} ${pv.citation.number_label}`} onClose={() => setPv(null)}><div className="between"><button className="cite" onClick={() => ctx.openCite(pv.citation.provision_version_id)}>Open the provision</button><Status s={pv.status} text={pv.status === "NO_CONTROL" ? "No control" : undefined} /></div>{pv.obligations.length ? pv.obligations.map((c: any) => <section key={c.obligation.id} className="tight"><h3>{c.obligation.summary}</h3><Facts rows={[["Status", <Status s={c.obligation.state} />], ["People", `Owner ${c.obligation.owner || "none"}, validator ${c.obligation.validator || "none"}, approver ${c.obligation.approver || "none"}`], ["Origin", c.obligation.derived_from_ai ? "Drafted by AI" : "Written by a person"], ["Approvals", c.approvals.map((a: any, i: number) => <div key={i}>{stateLabel(a.outcome)} by {a.checker}, prepared by {a.maker}, {fmtTime(a.decided_at)}</div>)], ["Controls", c.controls.length ? c.controls.map((k: any) => <div key={k.id}><b>{k.title}</b> ({k.owner || "no owner"}). {k.latest_assessment ? `Design: ${stateLabel(k.latest_assessment.design_result || "NOT_CONCLUDED")}. Operating: ${stateLabel(k.latest_assessment.operating_result || "NOT_CONCLUDED")}.` : "Not assessed yet."} Evidence accepted: {k.evidence.accepted} of {k.evidence.total}.</div>) : "None"], ["Findings", c.findings.length ? c.findings.map((f: any) => <div key={f.id}><Sev s={f.severity} /> {f.title}: {stateLabel(f.state).toLowerCase()}, {plural(f.actions.length, "action")}</div>) : "None"]]} /></section>) : <Empty>This provision has no obligations yet.</Empty>}</Dialog>}
+    {rt && <Dialog wide title={rt.title} onClose={() => setRt(null)}><Note tone={rt.unresolved ? "warn" : undefined}>{rt.unresolved ? `${rt.unresolved} of ${plural(rt.total, "item")} cannot be traced to a published provision.` : `All ${plural(rt.total, "item")} can be traced to a published provision.`}</Note><Table size={8} head={["Item", "Provision", "Trace"]} empty="This report has no items." rows={rt.items.map((i: any) => ({ id: i.obligation_id, main: i.summary, sub: i.effective_date && `Version ${i.version_number}, in effect from ${fmtDate(i.effective_date)}`, cells: [i.provision_version_id ? <button className="cite" onClick={() => ctx.openCite(i.provision_version_id)}>{i.canonical_number} {i.number_label}</button> : "None", <span className={`st ${i.resolved ? "green" : "red"}`}>{i.resolved ? "Traced" : stateLabel(i.version_state)}</span>] }))} /></Dialog>}</>;
 }
-
 function EvidenceTab({ ctx }: { ctx: Ctx }) {
-  const [f, setF] = useState({ state: "", q: "" });
-  const [applied, setApplied] = useState(f);
-  const qs = new URLSearchParams(Object.entries(applied).filter(([, v]) => v)).toString();
-  const [rows] = useLoad<any[]>(() => api(`/compliance/auditor/evidence?${qs}`), [qs], ctx.notify);
-  const [res, setRes] = useState<Record<string, any>>({});
-  const { run, busy } = useAction(ctx.notify);
-  return <section className="panel">
-    <div className="row"><select value={f.state} onChange={e => setF({ ...f, state: e.target.value })} aria-label="Status bukti">
-      {["", "SUBMITTED", "ACCEPTED", "REJECTED"].map(s => <option key={s} value={s}>{s || "Semua status"}</option>)}</select>
-      <input className="grow" value={f.q} onChange={e => setF({ ...f, q: e.target.value })} placeholder="Cari nama berkas, keterangan, kontrol" />
-      <button className="btn primary" onClick={() => setApplied(f)}>Terapkan</button></div>
-    {rows?.length ? <div className="tablewrap" style={{ marginTop: 12 }}><table className="data">
-      <thead><tr><th>Berkas</th><th>Kontrol / tindakan</th><th>Pasal yang didukung</th><th>Peninjauan</th><th>Integritas</th></tr></thead>
-      <tbody>{rows.map(e => <tr key={e.id}>
-        <td><b>{e.filename}</b><div className="small muted">{e.uploaded_by} · {fmtTime(e.uploaded_at)} · {e.size_bytes ?? "?"} B</div><div className="small muted mono">{e.sha256.slice(0, 16)}…</div></td>
-        <td className="small">{e.control_title || e.action_description || "—"}</td>
-        <td className="small">{e.provisions || "—"}</td>
-        <td><Status s={e.state} /><div className="small muted">{e.reviewed_by ? `${e.reviewed_by} · ${fmtTime(e.reviewed_at)}` : "belum ditinjau"}</div>{e.review_rationale && <div className="small">{e.review_rationale}</div>}</td>
-        <td>{res[e.id] ? <span className={`badge ${res[e.id].result === "MATCH" ? "green" : "red"}`}>{res[e.id].result}</span> :
-          <button className="btn sm" disabled={busy} onClick={() => run(async () => { const r = await api(`/compliance/auditor/evidence/${e.id}/verify`, { method: "POST" }); setRes(x => ({ ...x, [e.id]: r })); })}>Verifikasi hash</button>}</td>
-      </tr>)}</tbody></table></div> : <Empty>Tidak ada bukti untuk saringan ini.</Empty>}
-  </section>;
+  const [f, setF] = useState({ state: "", q: "" }), [applied, setApplied] = useState(f), qs = new URLSearchParams(Object.entries(applied).filter(([, v]) => v)).toString(), [rows, reload, err] = useLoad<any[]>(() => api(`/compliance/auditor/evidence?${qs}`), [qs], ctx.notify), [res, setRes] = useState<Record<string, string>>({}), { run, busy } = useAction(ctx.notify);
+  return <><form className="filters" onSubmit={e => { e.preventDefault(); setApplied(f); }}><Text label="Search" value={f.q} onChange={q => setF({ ...f, q })} placeholder="File, note, or control" /><Select label="Status" empty="All statuses" value={f.state} onChange={state => setF({ ...f, state })} options={["SUBMITTED", "ACCEPTED", "REJECTED"].map(s => [s, stateLabel(s)])} /><button className="btn primary">Apply</button></form>
+    {!rows ? <Waiting what="evidence" err={err} retry={reload} /> : <Table head={["File", "Review", "Integrity"]} empty="No evidence matches." rows={rows.map(e => ({ id: e.id, main: <span className="break">{e.filename}</span>, sub: <>{e.control_title || e.action_description}<div>Uploaded by {e.uploaded_by}, {fmtTime(e.uploaded_at)}{e.provisions && `. Supports ${e.provisions}`}</div><div className="mono break">SHA-256 {e.sha256.slice(0, 16)}…</div></>, cells: [<><Status s={e.state} /><div className="small muted">{e.reviewed_by ? `${e.reviewed_by}: ${e.review_rationale || "no note"}` : "Not reviewed"}</div></>, res[e.id] ? <span className={`st ${res[e.id] === "MATCH" ? "green" : "red"}`}>{res[e.id] === "MATCH" ? "File unchanged" : res[e.id] === "MISSING" ? "File missing" : "File differs"}</span> : <button className="btn" disabled={busy} onClick={() => run(async () => { const r = await api(`/compliance/auditor/evidence/${e.id}/verify`, { method: "POST" }); setRes(x => ({ ...x, [e.id]: r.result })); })}>Check file</button>] }))} />}</>;
 }
-
 function Completeness({ ctx }: { ctx: Ctx }) {
-  const [d, setD] = useState<any>(null);
-  const { run, busy } = useAction(ctx.notify);
-  return <section className="panel">
-    <header><div><h2>Pemeriksaan kelengkapan jejak audit</h2><p>Menguji bahwa setiap keputusan penting punya persetujuan, pemisahan tugas, dan event audit.</p></div>
-      <button className="btn primary" disabled={busy} onClick={() => run(async () => setD(await api("/compliance/auditor/completeness")))}>{d ? "Jalankan ulang" : "Jalankan pemeriksaan"}</button></header>
-    {!d ? <Empty>Belum dijalankan. Hasil pemeriksaan juga tercatat di jejak audit.</Empty> : <>
-      <p className="small">Diperiksa {fmtTime(d.checked_at)} · lulus {d.summary.PASS} · peringatan {d.summary.WARN} · gagal {d.summary.FAIL} · kelengkapan {d.completeness_percent}%</p>
-      <ul className="list">{d.checks.map((c: any) => <li key={c.code}>
-        <div className="between"><b className="small">{c.title}</b><span className={`badge ${STATUS_TONE[c.status]}`}>{c.status}{c.count ? ` · ${c.count}` : ""}</span></div>
-        {c.count > 0 && <div className="small muted">{c.hint}
-          <ul>{c.samples.map((s: any) => <li key={s.ref} className="mono">{s.ref.slice(0, 8)} — {s.label}</li>)}</ul></div>}
-      </li>)}</ul></>}
-  </section>;
+  const [d, setD] = useState<any>(null), { run, busy } = useAction(ctx.notify), go = <button className={d ? "btn" : "btn primary"} disabled={busy} onClick={() => run(async () => setD(await api("/compliance/auditor/completeness")))}>{busy ? "Checking…" : d ? "Run again" : "Run the check"}</button>;
+  if (!d) return <Empty title="Check the audit trail">Tests whether every key decision has an approval, two different people, and an audit event. The run itself is also recorded.<div>{go}</div></Empty>;
+  const order = ["FAIL", "WARN", "PASS"];
+  return <><div className="between" style={{ padding: "16px 24px" }}><p><b>{d.completeness_percent}% complete.</b> {d.summary.PASS} passed, {d.summary.WARN} with a warning, {d.summary.FAIL} failed. Checked {fmtTime(d.checked_at)}.</p>{go}</div><ul className="list" style={{ padding: "0 24px 16px" }}>{[...d.checks].sort((a: any, b: any) => order.indexOf(a.status) - order.indexOf(b.status)).map((c: any) => <li key={c.code}><div className="between"><b>{CHECKS[c.code] || c.title}</b><span className={`st ${RESULT[c.status]?.[1]}`}>{RESULT[c.status]?.[0]}</span></div>{c.count > 0 && <details><summary>{plural(c.count, "record")} to look at</summary><ul className="small">{c.samples.map((s: any) => <li key={s.ref}><span className="mono">{s.ref.slice(0, 8)}</span> {s.label}</li>)}</ul></details>}</li>)}</ul></>;
 }
-
-function GovernanceTab({ ctx }: { ctx: Ctx }) {
-  const [onlyFlagged, setOnlyFlagged] = useState(false);
-  const [aiLogs] = useLoad<any[]>(() => api(`/compliance/auditor/ai-logs?only_flagged=${onlyFlagged}`), [onlyFlagged], ctx.notify);
-  const [gov] = useLoad<any>(() => api("/compliance/auditor/governance-logs"), [], ctx.notify);
-  const [selectedAi, setSelectedAi] = useState<any>(null);
-
-  return <div className="stack">
-    <section className="panel">
-      <header>
-        <div>
-          <h2>Log Eksekusi AI &amp; Human-in-the-Loop</h2>
-          <p>Audit prompt, model, validasi skema, grounding sitasi, dan tinjauan manusia atas keluaran AI. Klik baris untuk inspeksi prompt &amp; respons.</p>
-        </div>
-        <label className="row small" style={{ cursor: "pointer" }}>
-          <input type="checkbox" checked={onlyFlagged} onChange={e => setOnlyFlagged(e.target.checked)} />
-          Hanya tampilkan yang bermasalah / ditinjau manusia
-        </label>
-      </header>
-      {aiLogs?.length ? <div className="tablewrap"><table className="data">
-        <thead><tr><th>Template &amp; Model</th><th>Pengguna &amp; Waktu</th><th>Validasi Skema &amp; Sitasi</th><th>Confidence</th><th>Tinjauan Manusia</th></tr></thead>
-        <tbody>{aiLogs.map((l: any) => <tr key={l.id} className="clickable" onClick={() => setSelectedAi(l)}>
-          <td className="small"><b>{l.template_name}</b> <span className="muted">v{l.template_version}</span><div className="muted mono">{l.model_id}</div></td>
-          <td className="small">{l.triggered_by || "system"}<div className="muted">{fmtTime(l.created_at)}</div></td>
-          <td className="small">
-            <span className={`badge ${l.schema_valid ? "green" : "red"}`}>{l.schema_valid ? "Skema OK" : "Skema Gagal"}</span>{" "}
-            <span className={`badge ${l.grounding_passed ? "green" : "amber"}`}>{l.grounding_passed ? "Sitasi OK" : "Low Grounding"}</span>
-          </td>
-          <td className="small mono">{l.confidence != null ? `${Math.round(Number(l.confidence) * 100)}%` : "—"}</td>
-          <td className="small">
-            {l.review_state ? (
-              <><span className={`badge ${l.review_state === "COMPLETED" ? "teal" : "amber"}`}>{l.review_verdict || l.review_state}</span>
-              {l.reviewed_by && <div className="muted">oleh {l.reviewed_by}</div>}</>
-            ) : <span className="muted">—</span>}
-          </td>
-        </tr>)}</tbody>
-      </table></div> : <Empty>Belum ada log panggilan AI yang tercatat.</Empty>}
-    </section>
-
-    <div className="cols-even">
-      <section className="panel">
-        <header><div><h2>Riwayat Persetujuan Maker-Checker</h2><p>Jejak pemisahan tugas pembuat, penyunting terakhir, dan penyetuju.</p></div></header>
-        {gov?.approvals?.length ? <div className="tablewrap"><table className="data">
-          <thead><tr><th>Titik &amp; Objek</th><th>Maker / Checker</th><th>Keputusan</th></tr></thead>
-          <tbody>{gov.approvals.slice(0, 30).map((a: any) => <tr key={a.id}>
-            <td className="small"><b>Titik #{a.control_point}</b> · {a.object_type}<div className="muted mono">{a.object_id.slice(0, 8)}</div></td>
-            <td className="small">Maker: {a.maker || "—"}<div className="muted">Checker: <b>{a.checker || "—"}</b></div></td>
-            <td className="small"><span className={`badge ${a.outcome === "APPROVED" ? "green" : "red"}`}>{a.outcome}</span><div className="muted">{fmtTime(a.decided_at)}</div></td>
-          </tr>)}</tbody>
-        </table></div> : <Empty>Belum ada catatan persetujuan.</Empty>}
-      </section>
-
-      <section className="panel">
-        <header><div><h2>Log Aktivitas &amp; Akses Dokumen Terkini</h2><p>Rekaman peristiwa sistem dan akses bukti/dokumen terbaru.</p></div></header>
-        {gov?.events?.length ? <div className="tablewrap"><table className="data">
-          <thead><tr><th>Aksi</th><th>Aktor &amp; Objek</th><th>Waktu</th></tr></thead>
-          <tbody>{gov.events.slice(0, 30).map((ev: any) => <tr key={ev.id}>
-            <td className="small mono"><b>{ev.action}</b></td>
-            <td className="small">{ev.actor || ev.actor_type}<div className="muted">{ev.object_type} {ev.object_id ? `(${ev.object_id.slice(0, 8)})` : ""}</div></td>
-            <td className="small muted">{fmtTime(ev.occurred_at)}</td>
-          </tr>)}</tbody>
-        </table></div> : <Empty>Belum ada event audit.</Empty>}
-      </section>
-    </div>
-
-    {selectedAi && <div className="modal" onClick={() => setSelectedAi(null)}>
-      <div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Detail Audit AI">
-        <div className="crumbs">{selectedAi.model_id} · {fmtTime(selectedAi.created_at)}</div>
-        <h2>Audit Eksekusi AI: {selectedAi.template_name} (v{selectedAi.template_version})</h2>
-        <p className="small muted">Dipicu oleh: <b>{selectedAi.triggered_by || "system"}</b> · Status sajian: {selectedAi.presented_state || "—"}</p>
-        <h4 className="small" style={{ marginTop: 14 }}>Prompt Terkirim:</h4>
-        <pre className="answer small" style={{ background: "var(--surface)", padding: 12, borderRadius: 8, maxHeight: 180, overflow: "auto" }}>{selectedAi.prompt_rendered}</pre>
-        <h4 className="small" style={{ marginTop: 14 }}>Raw Response AI:</h4>
-        <pre className="answer small" style={{ background: "var(--surface)", padding: 12, borderRadius: 8, maxHeight: 180, overflow: "auto" }}>{selectedAi.raw_response || "—"}</pre>
-        {selectedAi.corrected_text && <>
-          <h4 className="small" style={{ marginTop: 14, color: "var(--teal)" }}>Koreksi Manusia ({selectedAi.reviewed_by}):</h4>
-          <div className="verbatim small">{selectedAi.corrected_text}</div>
-        </>}
-        <div style={{ marginTop: 16 }}><button className="btn primary" onClick={() => setSelectedAi(null)}>Tutup</button></div>
-      </div>
-    </div>}
-  </div>;
+function AiLog({ ctx }: { ctx: Ctx }) {
+  const [only, setOnly] = useState(false), [rows, reload, err] = useLoad<any[]>(() => api(`/compliance/auditor/ai-logs?only_flagged=${only}`), [only], ctx.notify), [x, setX] = useState<any>(null), verdict = (l: any) => l.review_state ? VERDICT[l.review_verdict] || VERDICT[l.review_state] || vocab(l.review_state) : "Not requested";
+  return <><div className="filters"><Check on={only} onChange={setOnly}>Only calls that failed a check or were reviewed by a person</Check></div>{!rows ? <Waiting what="AI log" err={err} retry={reload} /> : <Table head={["AI call", "Checks", "Confidence", "Human review"]} empty="No AI call matches." rows={rows.map(l => ({ id: l.id, main: words(l.template_name), sub: `${l.triggered_by || "System"}, ${fmtTime(l.created_at)}`, open: () => setX(l), cells: [<span className={`st ${l.schema_valid && l.grounding_passed ? "green" : "red"}`}>{!l.schema_valid ? "Wrong format" : l.grounding_passed ? "Passed" : "Citation not supported"}</span>, l.confidence != null ? `${Math.round(Number(l.confidence) * 100)}%` : "Not given", <>{verdict(l)}{l.reviewed_by && <div className="small muted">{l.reviewed_by}</div>}</>] }))} />}
+    {x && <Dialog wide title={words(x.template_name)} onClose={() => setX(null)}><Facts rows={[["Model", x.model_id], ["Prompt version", x.template_version], ["Started by", x.triggered_by || "System"], ["Time", fmtTime(x.created_at)], ["Shown to the user as", x.presented_state && stateLabel(x.presented_state)], ["Human review", verdict(x)], ["Correction", x.corrected_text]]} /><h3>Prompt sent</h3><pre className="answer">{x.prompt_rendered}</pre><h3>Answer received</h3><pre className="answer">{x.raw_response || "No answer"}</pre></Dialog>}</>;
+}
+function Governance({ ctx, kind }: { ctx: Ctx; kind: "approvals" | "events" }) {
+  const [d, reload, err] = useLoad<any>(() => api("/compliance/auditor/governance-logs"), [], ctx.notify); if (!d) return <Waiting what="log" err={err} retry={reload} />;
+  return kind === "approvals" ? <Table head={["Record", "Prepared by", "Decided by", "Decision"]} empty="No approval is recorded yet." rows={(d.approvals || []).map((a: any) => ({ id: a.id, main: words(a.object_type), sub: `Control point ${a.control_point}, ${fmtTime(a.decided_at)}`, cells: [a.maker || "Not recorded", a.checker || "Not recorded", <Status s={a.outcome} />] }))} /> : <Table head={["Action", "By", "Record", "Time"]} empty="No event is recorded yet." rows={(d.events || []).map((e: any) => ({ id: e.id, main: words(e.action), cells: [e.actor || vocab(e.actor_type), words(e.object_type), fmtTime(e.occurred_at)] }))} />;
 }

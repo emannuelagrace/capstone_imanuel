@@ -2,9 +2,12 @@
   "canonical_number": "POJK S-12/2024",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2026-08-29",
   "format": 2,
+  "gazette_ref": null,
   "id": "ecf27e76-8519-4ff4-806e-d6e36fa17735",
   "instrument_type": "POJK",
+  "is_synthetic": true,
   "issuer": "Otoritas Jasa Keuangan",
   "labels": [
     {
@@ -22,6 +25,8 @@
       "value": "Manajemen risiko"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2026-08-31",
   "source": {
     "base_url": "https://www.ojk.go.id",
     "category": "OJK",
@@ -30,5 +35,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Penggunaan Pihak Penyedia Jasa (Alih Daya) oleh Bank Umum"
+  "title_id": "Penggunaan Pihak Penyedia Jasa (Alih Daya) oleh Bank Umum",
+  "unverified_source": false,
+  "year": null
 }

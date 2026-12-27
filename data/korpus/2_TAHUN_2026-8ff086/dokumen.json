@@ -1,0 +1,24 @@
+{
+  "canonical_number": "2 TAHUN 2026",
+  "created_at": "2026-12-27T05:42:07.905098+00:00",
+  "deleted_at": null,
+  "enacted_date": null,
+  "format": 2,
+  "gazette_ref": null,
+  "id": "fcd5096a-e8a3-4457-bef6-3d931ee44c25",
+  "instrument_type": "REGULASI",
+  "issuer": "JDIH Nasional",
+  "labels": [],
+  "meta_updated_at": "2026-12-27T05:42:07.905098+00:00",
+  "promulgated_date": null,
+  "source": {
+    "base_url": "https://peraturan.go.id",
+    "category": "PERATURAN_JDIH",
+    "issuer_name": "JDIH Nasional",
+    "name": "PERATURAN_JDIH",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "PERUBAHAN ATAS PERATURAN BADAN PENGELOLA TABUNGAN PERUMAHAN RAKYAT NOMOR 1 TAHUN 2026 TENTANG PEMBIAYAAN KEPEMILIKAN RUMAH MELALUI FASILITAS LIKUIDITAS PEMBIAYAAN PERUMAHAN",
+  "year": 2026
+}

@@ -18,10 +18,12 @@ from app.platform.router import router as platform_router
 from app.shared.config import settings
 from app.shared.errors import register_error_handlers
 from app.shared.schemas import ResponseWrapper
-from app.corpus.crawler import router as crawler_router
-from app.agent.router import router as agent_router      # bersama import router lain
-
-
+from app.corpus.fetcher import router as fetcher_router    # pengambilan URL terkurasi (bukan crawler)
+from app.compliance.campaigns import router as campaigns_router
+from app.compliance.deadlines import router as deadlines_router
+from app.compliance.evidence_requests import router as evidence_requests_router
+from app.compliance.ownership import router as ownership_router
+from app.agent.router import router as agent_router
 
 import logging
 
@@ -46,9 +48,9 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title=settings.PROJECT_NAME, version="1.0.0", docs_url="/docs", lifespan=lifespan,
-              description="RCIP API — kontrak v1. Semua endpoint (kecuali /auth/login dan /health) memerlukan Bearer JWT.")
+              description="RCIP API — kontrak v1. Semua endpoint (kecuali /auth/login, /auth/refresh, dan /health) memerlukan Bearer JWT.")
 app.add_middleware(RequestContextMiddleware)
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_credentials=True,
+app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()], allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 register_error_handlers(app)
 
@@ -64,14 +66,12 @@ app.include_router(executive_router)
 app.include_router(owner_router)
 app.include_router(auditor_router)
 app.include_router(copilot_router)
-app.include_router(crawler_router)
-app.include_router(agent_router)                           # setelah include_router(crawler_router)
-
-
-
-
-
-
+app.include_router(fetcher_router)
+app.include_router(campaigns_router)
+app.include_router(deadlines_router)
+app.include_router(evidence_requests_router)
+app.include_router(ownership_router)
+app.include_router(agent_router)
 
 @app.get("/health", response_model=ResponseWrapper[dict])
 def health():

@@ -1,4 +1,4 @@
-.PHONY: up down logs migrate seed test web clean demo-data validate evaluate docs-gen backup
+.PHONY: up down logs migrate seed test web clean demo-data validate evaluate docs-gen backup lint prod
 up:
 	docker compose up -d --build
 down:
@@ -15,10 +15,15 @@ web:
 	cd web && npm install && npm run dev
 clean:
 	docker compose down -v
-demo-data:   # HANYA pada DB kosong (setelah migrate, tanpa seed): korpus 30 dokumen + seluruh status
+demo-data:   # HANYA pada DB kosong (setelah migrate, tanpa seed): data demo lengkap sesuai target FRD (50 dokumen, 300+ pasal, 100+ kewajiban)
 	docker compose exec api python -m seed.generate --seed 42
+	docker compose exec api python -m seed.scale
 validate:
 	docker compose exec api python -m seed.validate
+lint:
+	pip install -q -r requirements-dev.txt && ruff check . && pip-audit -r requirements.txt
+prod:
+	docker compose -f docker-compose.prod.yml up -d --build
 evaluate:
 	docker compose exec api python -m app.ai.evaluate
 docs-gen:

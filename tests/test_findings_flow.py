@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from tests.conftest import P, login, make_active_obligation, uid
+from tests.conftest import second_officer, P, login, make_active_obligation, uid
 
 D = lambda n: str(date.today() + timedelta(days=n))  # noqa: E731
 
@@ -101,7 +101,9 @@ def test_closure_sod_action_owner_cannot_validate(client, H):
     aid = client.post(f"{P}/compliance/findings/{fid}/remediation", headers=H["officer"],
                       json={"description": "Tindakan oleh manajer", "due_date": D(10), "owner_id": mgr}).json()["data"]["id"]
     ev = client.post(f"{P}/compliance/actions/{aid}/evidence", headers=H["officer"], files={"file": ("e.txt", b"e")}).json()["data"]
-    client.post(f"{P}/compliance/evidence/{ev['id']}/review", headers=H["officer"], json={"outcome": "ACCEPTED", "rationale": "ok"})
+    own = client.post(f"{P}/compliance/evidence/{ev['id']}/review", headers=H["officer"], json={"outcome": "ACCEPTED", "rationale": "ok"})
+    assert own.status_code == 403 and own.json()["error_code"] == "SOD_VIOLATION"  # pengunggah tidak menerima buktinya sendiri
+    client.post(f"{P}/compliance/evidence/{ev['id']}/review", headers=second_officer(client), json={"outcome": "ACCEPTED", "rationale": "ok"})
     assert client.post(f"{P}/compliance/actions/{aid}/complete", headers=H["officer"], json={}).status_code == 200
     assert client.post(f"{P}/compliance/findings/{fid}/submit-closure", headers=H["officer"]).status_code == 200
     r = client.post(f"{P}/compliance/findings/{fid}/close", headers=H["manager"], json={"outcome": "APPROVED", "rationale": "x"})

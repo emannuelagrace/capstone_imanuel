@@ -2,9 +2,12 @@
   "canonical_number": "PP S-43/2015",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2023-09-07",
   "format": 2,
+  "gazette_ref": null,
   "id": "8db06746-7927-4973-9e78-1fd794e0d3ba",
   "instrument_type": "PP",
+  "is_synthetic": true,
   "issuer": "JDIH Nasional",
   "labels": [
     {
@@ -15,6 +18,8 @@
       "value": "AML/CFT"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2023-09-09",
   "source": {
     "base_url": "https://peraturan.go.id",
     "category": "PERATURAN_JDIH",
@@ -23,5 +28,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Pihak Pelapor dalam Pencegahan dan Pemberantasan Tindak Pidana Pencucian Uang"
+  "title_id": "Pihak Pelapor dalam Pencegahan dan Pemberantasan Tindak Pidana Pencucian Uang",
+  "unverified_source": false,
+  "year": null
 }

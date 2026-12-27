@@ -2,9 +2,12 @@
   "canonical_number": "POJK S-18/2016",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2023-04-12",
   "format": 2,
+  "gazette_ref": null,
   "id": "c342bd2b-f295-456e-9967-5f06bd767e35",
   "instrument_type": "POJK",
+  "is_synthetic": true,
   "issuer": "Otoritas Jasa Keuangan",
   "labels": [
     {
@@ -22,6 +25,8 @@
       "value": "Manajemen risiko"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2023-04-14",
   "source": {
     "base_url": "https://www.ojk.go.id",
     "category": "OJK",
@@ -30,5 +35,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Penerapan Manajemen Risiko bagi Bank Umum"
+  "title_id": "Penerapan Manajemen Risiko bagi Bank Umum",
+  "unverified_source": false,
+  "year": null
 }

@@ -1,6 +1,5 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -19,7 +18,21 @@ class Settings(BaseSettings):
 
     JWT_SECRET_KEY: str = ""    
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30      # TRD §11.3: token akses 30 menit
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7         # refresh token berotasi 7 hari
+
+    # Event outbox langsung disampaikan setelah permintaan; worker Celery tetap menjadi cadangan
+    EVENTS_INLINE: bool = True
+
+    # Pemindai malware (kosong = hanya pemeriksaan statis)
+    CLAMAV_HOST: str = ""
+    CLAMAV_PORT: int = 3310
+    CLAMAV_REQUIRED: bool = False
+
+    # Alamat web yang boleh memanggil API, pisahkan dengan koma
+    CORS_ORIGINS: str = "http://localhost:5173"
+    # Kontak pada User-Agent saat mengambil URL terkurasi
+    FETCH_CONTACT: str = "rcip-capstone@ukdw.ac.id"
 
     OPENAI_API_KEY: str = ""
     LLM_MODEL_NAME: str = "gpt-4o-mini"
@@ -29,9 +42,8 @@ class Settings(BaseSettings):
     # Sinkronisasi korpus tim lewat Git (app/corpus/sync.py): ekspor otomatis saat korpus berubah
     # & impor otomatis saat api menyala. Set false di .env untuk mematikan.
     CORPUS_SYNC_AUTO: bool = True
-        # Agen AI (app/agent)
-    AGENT_ENABLED: bool = True
-    AGENT_AUTO_PUBLISH: bool = False          # False = Analis tetap menerbitkan versi
+    # Asisten AI (app/agent): hanya menyusun draf & saran. Nonaktif kecuali dinyalakan dengan sengaja.
+    AGENT_ENABLED: bool = False
     AGENT_ALLOW_INTERNAL_DATA: bool = False   # True = profil/bukti/temuan BOLEH dikirim ke LLM (hanya data sintetis!)
     AGENT_SEND_EVIDENCE_TEXT: bool = False    # True = isi berkas bukti ikut dikirim
     AGENT_MAX_ITEMS: int = 10                 # batas item per tahap per putaran (kontrol biaya)

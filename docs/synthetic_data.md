@@ -13,16 +13,17 @@ docker exec -it rcip_postgres createdb -U rcip rcip_demo
 # ${DATABASE_URL%/*} = DATABASE_URL dari .env tanpa nama database; kredensial tidak perlu diketik ulang
 docker compose exec api sh -c 'DATABASE_URL="${DATABASE_URL%/*}/rcip_demo" alembic upgrade head'
 docker compose exec api sh -c 'DATABASE_URL="${DATABASE_URL%/*}/rcip_demo" python -m seed.generate --seed 42'
+docker compose exec api sh -c 'DATABASE_URL="${DATABASE_URL%/*}/rcip_demo" python -m seed.scale'
 docker compose exec api sh -c 'DATABASE_URL="${DATABASE_URL%/*}/rcip_demo" python -m seed.validate'
 # lalu ubah DATABASE_URL di .env ke .../rcip_demo dan `docker compose restart api worker`
 
 # opsi B — tanpa Docker
-alembic upgrade head && python -m seed.generate --seed 42 --anchor 2026-10-27 && python -m seed.validate
+alembic upgrade head && python -m seed.generate --seed 42 --anchor 2026-10-27 && python -m seed.scale && python -m seed.validate
 ```
 
 - `--seed` mengendalikan RNG; `--anchor` adalah tanggal acuan "hari ini". **Seed + anchor sama → ID, teks, status, tanggal identik** (diuji `tests/test_synthetic_data.py` dengan membandingkan digest dua database).
 - Idempoten: bila data sintetis sudah ada, generator berhenti tanpa mengubah apa pun.
-- `python -m seed.validate` memeriksa 15 invarian (ketertelusuran, SoD, bukti, persetujuan) dan keluar dengan kode 1 bila ada pelanggaran; juga menampilkan peringatan anomali.
+- `python -m seed.validate` memeriksa 20 invarian (ketertelusuran, SoD, bukti, persetujuan) dan keluar dengan kode 1 bila ada pelanggaran; juga menampilkan peringatan anomali.
 
 ## Isi dataset (seed 42)
 
@@ -69,3 +70,9 @@ Angka pasti dicetak generator dan `seed.validate`.
 ## Data dictionary
 
 [data_dictionary.md](data_dictionary.md) dan [erd.md](erd.md) dibangkitkan dari skema database: `python -m seed.data_dictionary`.
+
+## Skala penuh (`python -m seed.scale`)
+
+`seed.generate` menghasilkan alur yang realistis dalam jumlah kecil; `seed.scale` menambahkannya sampai volume target: **50 dokumen, 56 versi, 350 pasal, 107 kewajiban, 104 kontrol, 209 bukti, 33 temuan, 30 tindakan, 148 persetujuan**. Dokumen tambahannya bernomor `S-SIM ../2026`. Semua dokumen sintetis berpenanda `is_synthetic` dan diberi label *Sintetis* di layar serta di laporan.
+
+Sejak tahap 4 data demo juga memuat profil kedua (penyelenggara jasa pembayaran), kampanye asesmen, permintaan bukti (termasuk yang lewat tenggat), jadwal kewajiban, riwayat kepemilikan, dan notifikasi.

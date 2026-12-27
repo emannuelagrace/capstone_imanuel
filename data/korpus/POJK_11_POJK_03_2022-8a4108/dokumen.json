@@ -2,9 +2,12 @@
   "canonical_number": "POJK 11/POJK.03/2022",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2022-11-08",
   "format": 2,
+  "gazette_ref": null,
   "id": "43b7a3a6-9a8d-4a03-980d-7b71d8f56413",
   "instrument_type": "POJK",
+  "is_synthetic": true,
   "issuer": "Otoritas Jasa Keuangan",
   "labels": [
     {
@@ -22,6 +25,8 @@
       "value": "Risiko TI dan siber"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2022-11-10",
   "source": {
     "base_url": "https://www.ojk.go.id",
     "category": "OJK",
@@ -30,5 +35,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Penyelenggaraan Teknologi Informasi oleh Bank Umum"
+  "title_id": "Penyelenggaraan Teknologi Informasi oleh Bank Umum",
+  "unverified_source": false,
+  "year": null
 }

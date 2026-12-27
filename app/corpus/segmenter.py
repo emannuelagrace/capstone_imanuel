@@ -32,6 +32,8 @@ BAB_RE = re.compile(r"^[ \t]*BAB[ \t]+([IVXLCDM]+)[ \t]*$", re.M | re.I)
 # sudah digabung lebih dulu oleh normalize_text().
 # Rujukan di tengah kalimat ("dimaksud dalam Pasal 2 ayat (1)") tetap TIDAK dianggap judul,
 # karena ^...$ mewajibkan baris itu tidak berisi teks lain.
+# Bagian di dalam BAB: "Bagian Kesatu", "Bagian Kedua Puluh" (satu baris sendiri)
+BAGIAN_RE = re.compile(r"^[ \t]*Bagian[ \t]+((?:Ke[a-z]+)(?:[ \t]+(?:Belas|Puluh)(?:[ \t]+[A-Za-z]+)?)?)[ \t]*$", re.M | re.I)
 PASAL_RE = re.compile(r"^[ \t]*Pasa[lI1][ \t]*(\d+[A-Z]?)[ \t]*\.?[ \t]*$", re.M | re.I)
 # Pasal romawi pada peraturan perubahan: "Pasal I", "PASAL II" (spasi wajib agar "PasaII" tidak tertukar)
 PASAL_ROMAN_RE = re.compile(r"^[ \t]*(?i:pasa[l1])[ \t]+([IVX]{1,6})[ \t]*\.?[ \t]*$", re.M)
@@ -63,6 +65,7 @@ class Segment:
     text: str
     confidence: float
     provision_type: str = "PASAL"  # PASAL | PENJELASAN
+    namespace: str = "SUBSTANTIVE"  # AMENDING = Pasal I/II peraturan perubahan (isinya instruksi, bukan pasal biasa)
 
 
 # Normalisasi teks mentah hasil PyMuPDF/OCR sebelum disegmentasi: merapikan spasi, membuang nomor halaman, dan menyatukan "Pasal" dengan nomornya yang terpisah baris.
@@ -82,12 +85,13 @@ def _segments(text: str, *, start: int, stop: int, explanation: bool) -> list[Se
     """Potong `text[start:stop]` menjadi segmen per judul pasal."""
     part = text[start:stop]
     babs = [] if explanation else [(m.start(), m.group(1).upper()) for m in BAB_RE.finditer(part)]
+    bagians = [] if explanation else [(m.start(), " ".join(m.group(1).split()).title()) for m in BAGIAN_RE.finditer(part)]
     pasals = list(PASAL_RE.finditer(part))
     out: list[Segment] = []
     for i, m in enumerate(pasals):
         end = pasals[i + 1].start() if i + 1 < len(pasals) else len(part)
         # potong pada BAB berikutnya agar judul bab tidak ikut ke isi pasal
-        next_bab = next((p for p, _ in babs if m.end() < p < end), None)
+        next_bab = next((p for p, _ in sorted(babs + bagians) if m.end() < p < end), None)
         if next_bab is not None:
             end = next_bab
         body = part[m.end():end].strip()
@@ -99,9 +103,10 @@ def _segments(text: str, *, start: int, stop: int, explanation: bool) -> list[Se
             out.append(Segment(f"PENJELASAN-PASAL-{no}", label, f"Penjelasan/Pasal {no}", body,
                                0.95 if len(body) > 20 else 0.5, "PENJELASAN"))
             continue
-        bab = next((b for p, b in reversed(babs) if p < m.start()), None)
+        bab_at, bab = next(((p, b) for p, b in reversed(babs) if p < m.start()), (-1, None))
+        bagian = next((b for p, b in reversed(bagians) if bab_at < p < m.start()), None)  # bagian milik BAB yang sama
         label = f"Pasal {no}"
-        path = f"BAB {bab}/{label}" if bab else label
+        path = "/".join(x for x in (f"BAB {bab}" if bab else None, f"Bagian {bagian}" if bagian else None, label) if x)
         out.append(Segment(f"PASAL-{no}", label, path, body, 0.95 if len(body) > 20 else 0.5))
     return out
 
@@ -126,9 +131,9 @@ def _roman_segments(text: str, *, start: int, stop: int, explanation: bool) -> l
             if not body or CUKUP_JELAS_RE.match(body):
                 continue
             out.append(Segment(f"PENJELASAN-PASAL-{no}", f"Penjelasan Pasal {no}", f"Penjelasan/Pasal {no}", body,
-                               _confidence(body), "PENJELASAN"))
+                               _confidence(body), "PENJELASAN", "AMENDING"))
         else:
-            out.append(Segment(f"PASAL-{no}", f"Pasal {no}", f"Pasal {no}", body, _confidence(body)))
+            out.append(Segment(f"PASAL-{no}", f"Pasal {no}", f"Pasal {no}", body, _confidence(body), namespace="AMENDING"))
     return out
 
 

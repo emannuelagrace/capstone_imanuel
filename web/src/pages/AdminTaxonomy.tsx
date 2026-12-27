@@ -1,70 +1,16 @@
 import { useState } from "react";
 import { api } from "../api";
 import type { Ctx } from "../ui";
-import { Empty, useAction, useLoad } from "../ui";
+import { Dialog, Form, ReasonBox, Select, Status, Submit, Table, Text, Waiting, ask, useAction, useLoad } from "../ui";
 
-const emptyRule = { dimension: "THEME", keyword: "", value: "", justification: "" };
-
+const NEW = { dimension: "THEME", keyword: "", value: "", justification: "" }, DIM: Record<string, string> = { THEME: "Theme", POPULATION: "Regulated population", OBLIGATION_CHARACTER: "Obligation character", MATERIALITY: "Materiality" }, ORIGIN: Record<string, string> = { RULE: "Suggested by a rule", HUMAN: "Added by a person", MANUAL: "Added by a person", AI: "Suggested by AI" };
+/** Rules that suggest labels from words in the title, and the labels on documents. */
 export function TaxonomyPanel({ ctx }: { ctx: Ctx }) {
-  const [state, setState] = useState("");
-  const [nr, setNr] = useState(emptyRule);
-  const [d, reload] = useLoad<any>(
-    () => api(`/corpus/taxonomy/overview${state ? `?state=${state}` : ""}`), [state], ctx.notify);
-  const { run, busy } = useAction(ctx.notify, reload);
-  const vocab: string[] = d ? (d.vocabulary[nr.dimension] || []) : [];
-
-  const askWhy = (q: string) => { const w = window.prompt(q); return w && w.trim() ? w.trim() : null; };
-  const toggleRule = (r: any) => {
-    const why = askWhy(r.is_active ? "Alasan menonaktifkan aturan:" : "Alasan mengaktifkan aturan:");
-    if (why) run(async () => { await api(`/corpus/taxonomy/rules/${r.id}`, { body: { is_active: !r.is_active, justification: why } }); });
-  };
-  const editRule = (r: any) => {
-    const v = window.prompt("Label baru untuk aturan ini:", r.value);
-    if (!v || !v.trim() || v.trim() === r.value) return;
-    const why = askWhy("Alasan perubahan:");
-    if (why) run(async () => { await api(`/corpus/taxonomy/rules/${r.id}`, { body: { value: v.trim(), justification: why } }); });
-  };
-
-  return <section className="panel">
-    <div className="between"><h2>Taksonomi & aturan klasifikasi</h2>
-      <select value={state} onChange={e => setState(e.target.value)} aria-label="Filter status label">
-        <option value="">Semua status label</option><option value="SUGGESTED">SUGGESTED</option>
-        <option value="CONFIRMED">CONFIRMED</option><option value="REMOVED">REMOVED</option>
-      </select></div>
-    {!d ? <Empty>Memuat…</Empty> : <>
-      <h3>Aturan saran otomatis (kata kunci judul → label)</h3>
-      {d.rules.length ? <div className="tablewrap"><table className="data">
-        <thead><tr><th>Dimensi</th><th>Kata kunci</th><th>Label</th><th>Status</th><th>Aksi</th></tr></thead>
-        <tbody>{d.rules.map((r: any) => <tr key={r.id}>
-          <td>{r.dimension}</td><td><b>{r.keyword}</b></td><td>{r.value}</td><td>{r.is_active ? "Aktif" : "Nonaktif"}</td>
-          <td><div className="row">
-            <button className="btn sm" disabled={busy} onClick={() => editRule(r)}>Ubah label</button>
-            <button className="btn sm ghost" disabled={busy} onClick={() => toggleRule(r)}>{r.is_active ? "Nonaktifkan" : "Aktifkan"}</button>
-          </div></td></tr>)}</tbody></table></div> : <Empty>Belum ada aturan.</Empty>}
-
-      <div className="form" style={{ marginTop: 16 }}><h3>Tambah aturan</h3>
-        <select value={nr.dimension} onChange={e => setNr({ ...nr, dimension: e.target.value })}>
-          <option value="THEME">THEME</option><option value="POPULATION">POPULATION</option></select>
-        <input placeholder="Kata kunci pada judul (mis. kripto)" value={nr.keyword} onChange={e => setNr({ ...nr, keyword: e.target.value })} />
-        <input list="vocab-list" placeholder="Label tujuan (pilih yang ada atau ketik label baru)" value={nr.value} onChange={e => setNr({ ...nr, value: e.target.value })} />
-        <datalist id="vocab-list">{vocab.map(v => <option key={v} value={v} />)}</datalist>
-        <input placeholder="Justifikasi" value={nr.justification} onChange={e => setNr({ ...nr, justification: e.target.value })} />
-        <div><button className="btn primary" disabled={busy || !nr.keyword.trim() || !nr.value.trim() || !nr.justification.trim()}
-          onClick={() => run(async () => { await api("/corpus/taxonomy/rules", { body: nr }); setNr(emptyRule); })}>Simpan aturan</button></div>
-      </div>
-
-      <h3 style={{ marginTop: 20 }}>Label pada dokumen</h3>
-      {d.labels.length ? <div className="tablewrap"><table className="data">
-        <thead><tr><th>Dokumen</th><th>Dimensi</th><th>Label</th><th>Status</th><th>Sumber</th><th>Aksi</th></tr></thead>
-        <tbody>{d.labels.map((l: any) => <tr key={l.id}>
-          <td>{l.document}</td><td>{l.dimension}</td><td>{l.value}</td><td>{l.state}</td><td>{l.source}</td>
-          <td><div className="row">
-            {l.state === "SUGGESTED" && <button className="btn sm" disabled={busy}
-              onClick={() => run(async () => { await api(`/corpus/labels/${l.id}/confirm`, { method: "POST", body: {} }); })}>Konfirmasi</button>}
-            {l.state !== "REMOVED" && <button className="btn sm ghost" disabled={busy}
-              onClick={() => { const reason = askWhy("Alasan menghapus label:");
-                if (reason) run(async () => { await api(`/corpus/labels/${l.id}/remove`, { body: { reason } }); }); }}>Hapus</button>}
-          </div></td></tr>)}</tbody></table></div> : <Empty>Belum ada label.</Empty>}
-    </>}
-  </section>;
+  const [view, setView] = useState("rules"), [state, setState] = useState(""), [d, reload, err] = useLoad<any>(() => api(`/corpus/taxonomy/overview${state ? `?state=${state}` : ""}`), [state], ctx.notify), [edit, setEdit] = useState<any>(null), [f, setF] = useState(NEW), { run, busy } = useAction(ctx.notify, () => { setEdit(null); reload(); }), open = (r: any) => { setF(r ? { ...NEW, dimension: r.dimension, keyword: r.keyword, value: r.value } : NEW); setEdit(r || "new"); };
+  const toggle = async (r: any) => { const why = await ask({ title: r.is_active ? "Switch this rule off?" : "Switch this rule on?", body: r.is_active ? "It no longer suggests a label for new documents. Existing labels stay." : "It suggests a label for new documents again.", button: r.is_active ? "Switch off" : "Switch on", reason: "Justification" }); if (why) run(() => api(`/corpus/taxonomy/rules/${r.id}`, { body: { is_active: !r.is_active, justification: why } }), "Rule updated."); };
+  return <><div className="filters"><Select label="Show" empty={null} value={view} onChange={setView} options={[["rules", "Suggestion rules"], ["labels", "Labels on documents"]]} />{view === "labels" ? <Select label="Label status" empty="All statuses" value={state} onChange={setState} options={[["SUGGESTED", "Suggested"], ["CONFIRMED", "Confirmed"], ["REMOVED", "Removed"]]} /> : <button className="btn primary" onClick={() => open(null)}>Add rule</button>}</div>
+    {!d ? <Waiting what="labels" err={err} retry={reload} /> : view === "rules" ? <Table head={["Word in the title", "Suggested label", "Status", "Action"]} empty="There are no rules yet." rows={d.rules.map((r: any) => ({ id: r.id, main: <span lang="id">{r.keyword}</span>, sub: DIM[r.dimension] || r.dimension, cells: [<span lang="id">{r.value}</span>, <Status s={r.is_active ? "ACTIVE" : "DISABLED"} text={r.is_active ? "Active" : "Inactive"} />, <div className="acts"><button className="btn" disabled={busy} onClick={() => open(r)}>Change label</button><button className="btn" disabled={busy} onClick={() => toggle(r)}>{r.is_active ? "Switch off" : "Switch on"}</button></div>] }))} />
+      : <Table head={["Document", "Label", "Status", "Action"]} empty="No label matches." rows={d.labels.map((l: any) => ({ id: l.id, main: l.document, sub: ORIGIN[l.source] || l.source, cells: [<><span lang="id">{l.value}</span><div className="small muted">{DIM[l.dimension] || l.dimension}</div></>, <Status s={l.state} />, <div className="acts">{l.state === "SUGGESTED" && <button className="btn" disabled={busy} onClick={() => run(() => api(`/corpus/labels/${l.id}/confirm`, { method: "POST", body: {} }), "Label confirmed.")}>Confirm</button>}{l.state !== "REMOVED" && <ReasonBox label="Reason" button="Remove" busy={busy} onSubmit={reason => run(() => api(`/corpus/labels/${l.id}/remove`, { body: { reason } }), "Label removed.")} />}</div>] }))} />}
+    {edit && <Dialog title={edit === "new" ? "Add a suggestion rule" : "Change the suggested label"} onClose={() => setEdit(null)}><Form onSubmit={() => run(() => edit === "new" ? api("/corpus/taxonomy/rules", { body: f }) : api(`/corpus/taxonomy/rules/${edit.id}`, { body: { value: f.value.trim(), justification: f.justification } }), "Rule saved.")}>{edit === "new" && <><Select label="Label type" empty={null} value={f.dimension} options={[["THEME", DIM.THEME], ["POPULATION", DIM.POPULATION]]} onChange={dimension => setF({ ...f, dimension })} /><Text label="Word in the title" required value={f.keyword} onChange={keyword => setF({ ...f, keyword })} placeholder="kripto" hint="Titles are in Indonesian" /></>}
+      <label className="field">Suggested label<input required list="labels-list" value={f.value} onChange={e => setF({ ...f, value: e.target.value })} data-msg="Choose or write a label." /><span className="hint">Choose an existing label or write a new one</span></label><datalist id="labels-list">{(d?.vocabulary[f.dimension] || []).map((v: string) => <option key={v} value={v} />)}</datalist><Text label="Justification" required value={f.justification} onChange={justification => setF({ ...f, justification })} /><div><Submit busy={busy}>Save rule</Submit></div></Form></Dialog>}</>;
 }

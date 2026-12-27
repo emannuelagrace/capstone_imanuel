@@ -1,0 +1,26 @@
+{
+  "canonical_number": "1/POJK.04/2021",
+  "created_at": "2026-11-03T09:02:54.919474+00:00",
+  "deleted_at": null,
+  "enacted_date": "2021-01-18",
+  "format": 2,
+  "gazette_ref": "LN 2021/12",
+  "id": "20563e8e-e57f-47fb-948c-38c932f42692",
+  "instrument_type": "POJK",
+  "is_synthetic": false,
+  "issuer": "Otoritas Jasa Keuangan",
+  "labels": [],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2021-01-19",
+  "source": {
+    "base_url": "https://www.ojk.go.id",
+    "category": "OJK",
+    "issuer_name": "Otoritas Jasa Keuangan",
+    "name": "OJK",
+    "permitted_use_statement": null,
+    "status": "ACTIVE"
+  },
+  "title_id": "KUALITAS PENDANAAN PERUSAHAAN EFEK",
+  "unverified_source": true,
+  "year": 2021
+}

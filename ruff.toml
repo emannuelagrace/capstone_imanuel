@@ -1,0 +1,7 @@
+# Hanya aturan yang menandakan kesalahan nyata: sintaks (E9), nama tak dikenal, impor/variabel tak terpakai (F).
+target-version = "py311"
+line-length = 160
+extend-exclude = ["storage", "data", "web"]
+
+[lint]
+select = ["E9", "F"]

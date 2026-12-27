@@ -20,8 +20,10 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy import select, text
 
 from app.ai import gateway
-from app.compliance.models import (ApplicabilityDecision, Assessment, ComplianceReport, Control, Evidence, Finding,
-                                   Obligation, ObligationControlMap, OrganisationProfile, RemediationAction, Risk)
+from app.compliance.deadlines import generate_for
+from app.compliance.models import (ApplicabilityDecision, Assessment, AssessmentCampaign, ComplianceReport, Control, Evidence,
+                                   EvidenceRequest, Finding, Obligation, ObligationControlMap, ObligationRiskMap, RemediationAction,
+                                   Risk)
 from app.corpus.diff_engine import compare_texts
 from app.corpus.models import (Change, ChangeSet, Document, DocumentVersion, Provision, ProvisionVersion, Relationship,
                                TaxonomyLabel)
@@ -32,6 +34,7 @@ from app.platform.models import AppUser, Approval, AuditEvent
 from app.shared.database import SessionLocal
 from app.shared.storage import put_object
 from seed import run as base_seed
+from seed.enrichment import complete, ensure_profiles, fill_control, fill_risk, own
 from seed.demo_passwords import demo_password
 from seed.corpus_synthetic import TOPICS, version_texts
 
@@ -48,6 +51,7 @@ SOURCES = {"OJK": ("Otoritas Jasa Keuangan", "https://www.ojk.go.id"),
 class Gen:
     def __init__(self, db, seed: int, anchor: date):
         self.db, self.rng, self.anchor = db, random.Random(seed), anchor
+        self.rng2 = random.Random(seed + 1_000_003)  # untuk struktur tambahan, supaya urutan data lama tidak bergeser
         self.u: dict[str, AppUser] = {}
         self.stats: dict[str, int] = {}
 
@@ -55,9 +59,15 @@ class Gen:
     def uid(self) -> uuid.UUID:
         return uuid.UUID(int=self.rng.getrandbits(128), version=4)
 
+    def uid2(self) -> uuid.UUID:
+        return uuid.UUID(int=self.rng2.getrandbits(128), version=4)
+
     def at(self, day_offset: int, hour: int | None = None) -> datetime:
         h = hour if hour is not None else self.rng.randint(8, 17)
         return datetime.combine(self.anchor + timedelta(days=day_offset), time(h, self.rng.randint(0, 59)), tzinfo=timezone.utc)
+
+    def at2(self, day_offset: int) -> datetime:
+        return datetime.combine(self.anchor + timedelta(days=day_offset), time(9, self.rng2.randint(0, 59)), tzinfo=timezone.utc)
 
     def d(self, day_offset: int) -> date:
         return self.anchor + timedelta(days=day_offset)
@@ -75,6 +85,11 @@ class Gen:
         self.db.add(Approval(id=self.uid(), object_type=otype, object_id=oid, control_point=cp, maker_id=self.u[maker].id,
                              last_editor_id=self.u[maker].id, checker_id=self.u[checker].id, outcome=outcome, reason=reason,
                              object_state_snapshot=snapshot or {}, decided_at=at))
+        if (otype, outcome) != ("finding", "APPROVED"):  # penutupan temuan sudah diaudit pemanggilnya
+            action = {"change": "CHANGE_MATERIAL_CONFIRMED", "applicability_decision": "APPLICABILITY_APPROVED", "obligation": "OBLIGATION_APPROVED",
+                      "assessment": "ASSESSMENT_SIGNED_OFF", "compliance_report": "REPORT_ISSUED", "finding": "RISK_ACCEPTED"}[otype]
+            self.db.add(AuditEvent(actor_type="USER", actor_id=self.u[checker].id, action=action, object_type=otype, object_id=oid,
+                                   after_state={"outcome": outcome}, reason=reason, correlation_id=self.uid2(), occurred_at=at))
 
     def flush(self):
         self.db.flush()
@@ -82,19 +97,14 @@ class Gen:
     # ---------- langkah ----------
     def users(self):
         """Persona inti + tambahan dengan UUID deterministik; profil organisasi sintetis."""
-        import yaml
         for name, role in [(n, r.value) for n, r in base_seed.USERS] + EXTRA_USERS:
             if not self.db.scalar(select(AppUser).where(AppUser.username == name)):
                 self.db.add(AppUser(id=self.uid(), username=name, email=f"{name}@bank-sinar.example", role=role,
                                     hashed_password=hash_password(demo_password(name))))
         self.db.flush()
         self.u = {x.username: x for x in self.db.scalars(select(AppUser))}
-        self.profile = self.db.scalar(select(OrganisationProfile).limit(1))
-        if self.profile is None:
-            org = yaml.safe_load((base_seed.HERE / "organisation.yaml").read_text(encoding="utf-8"))
-            self.profile = OrganisationProfile(id=self.uid(), **org)
-            self.db.add(self.profile)
-            self.db.flush()
+        ids = iter([self.uid(), self.uid2(), self.uid2()])
+        self.profile = ensure_profiles(self.db, lambda: next(ids))[0]
 
     def corpus(self):
         self.docs: dict[str, dict] = {}
@@ -102,7 +112,8 @@ class Gen:
             issuer, url = SOURCES[t["source"]]
             src = get_or_create_source(self.db, t["source"], t["source"], issuer, url)
             doc = Document(id=self.uid(), source_id=src.id, canonical_number=t["number"], instrument_type=t["instrument"],
-                           issuer=issuer, title_id=t["title"], status=t.get("status", "IN_FORCE"))
+                           issuer=issuer, title_id=t["title"], status=t.get("status", "IN_FORCE"), is_synthetic=True,
+                           enacted_date=self.d(t["versions"][0]["date"] - 30), promulgated_date=self.d(t["versions"][0]["date"] - 28))
             self.db.add(doc)
             self.flush()
             self.bump("documents")
@@ -303,14 +314,15 @@ class Gen:
                             owner = self.rng.choice(["owner", "owner_it", "owner_ops", "owner_fin"])
                             ob.owner_id, ob.validator_id = self.u[owner].id, self.u[validator].id
                             ob.low_confidence_reviewed_by = self.u[validator].id if ob.low_confidence else None
-                            if self.rng.random() < 0.15:
-                                ob.frequency = None  # data kosong yang disengaja (edge case)
+                            self.rng.random()  # menjaga urutan acak; data kosong kini hanya ada pada AI_DRAFT (FR-AOM-005)
                         if state in ("ACTIVE", "REVIEW_REQUIRED"):
                             ob.approver_id = self.u[approver].id
                             self.approval("obligation", ob.id, 3, validator, approver, "APPROVED", created + timedelta(days=2))
                         ob.state = state
+                        complete(ob, o.model_dump(), ver["dv"].effective_date, self.rng2, validated=state != "AI_DRAFT")
                         self.db.add(ob)
                         self.flush()
+                        own(self.db, "obligation", ob, ob.validator_id, self.u[approver].id, created)
                         self.audit(None, "OBLIGATION_AI_DRAFTED", "obligation", ob.id, created, after={"ai_call": res.log_id})
                         self.obs.append(ob)
                         self.bump(f"obligations_{state}")
@@ -324,14 +336,22 @@ class Gen:
                 continue
             risk = Risk(id=self.uid(), obligation_id=ob.id, severity=self.rng.choice(["CRITICAL", "HIGH", "HIGH", "MEDIUM", "MEDIUM", "LOW"]),
                         title=f"Risiko ketidakpatuhan: {(ob.plain_language_summary or '')[5:60]}")
+            fill_risk(risk, ob.owner_id)
             self.db.add(risk)
             self.flush()
+            self.db.add(ObligationRiskMap(obligation_id=ob.id, risk_id=risk.id))
             no_owner = i % 11 == 5  # anomali: kontrol tanpa pemilik
             ctl = Control(id=self.uid(), risk_id=risk.id, title=f"{self.rng.choice(names)} {(ob.plain_language_summary or '')[6:50]}".strip(),
                           owner_id=None if no_owner else ob.owner_id, source_changed=ob.state == "REVIEW_REQUIRED")
+            fill_control(ctl, ob.obligation_character)
             self.db.add(ctl)
             self.flush()
-            self.db.add(ObligationControlMap(obligation_id=ob.id, control_id=ctl.id))
+            own(self.db, "control", ctl, self.u["officer"].id, self.u["manager"].id, self.at2(-150))
+            partial = self.rng2.random() < 0.15
+            self.db.add(ObligationControlMap(obligation_id=ob.id, control_id=ctl.id, coverage="PARTIAL" if partial else "FULL",
+                                             gap_description="Kontrol belum mencakup kantor cabang" if partial else None,
+                                             state="REVIEW_REQUIRED" if ob.state == "REVIEW_REQUIRED" else "CONFIRMED",
+                                             confirmed_by=self.u["officer"].id, confirmed_at=self.at2(-149)))
             self.ctrls.append((ctl, ob))
             self.bump("risks")
             self.bump("controls")
@@ -351,7 +371,9 @@ class Gen:
                 uploader = "owner" if ctl.owner_id is None else next(u for u, x in self.u.items() if x.id == ctl.owner_id)
                 ev = Evidence(id=self.uid(), control_id=ctl.id, filename=f"bukti_{k + 1}.txt", object_key=key,
                               sha256=hashlib.sha256(content).hexdigest(), size_bytes=len(content),
-                              description="Bukti pelaksanaan kontrol (sintetis)", state=state,
+                              description="Bukti pelaksanaan kontrol (sintetis)", state=state, is_synthetic=True,
+                              evidence_type=ctl.expected_evidence_type, source_system="Sistem simulasi",
+                              period_start=self.d(-180), period_end=self.d(-90),
                               uploaded_by=self.u[uploader].id, uploaded_at=self.at(-self.rng.randint(20, 120)))
                 if state != "SUBMITTED":
                     ev.reviewed_by, ev.reviewed_at = self.u["officer"].id, ev.uploaded_at + timedelta(days=2)
@@ -456,7 +478,7 @@ class Gen:
                 put_object(key, content, "text/plain")
                 done_at = created + timedelta(days=self.rng.randint(5, 12))
                 self.db.add(Evidence(id=self.uid(), remediation_action_id=act.id, filename="penutupan.txt", object_key=key,
-                                     sha256=hashlib.sha256(content).hexdigest(), size_bytes=len(content), state="ACCEPTED",
+                                     sha256=hashlib.sha256(content).hexdigest(), size_bytes=len(content), state="ACCEPTED", is_synthetic=True,
                                      description="Bukti penyelesaian tindakan", uploaded_by=owner_id, uploaded_at=done_at,
                                      reviewed_by=self.u["officer"].id if owner_name != "officer" else self.u["officer2"].id,
                                      reviewed_at=done_at + timedelta(hours=4), review_rationale="Tindakan terbukti selesai"))
@@ -496,6 +518,30 @@ class Gen:
         self.db.add(draft)
         self.bump("reports", 2)
 
+    def campaigns_and_requests(self):
+        """Satu kampanye berjalan, satu direncanakan, permintaan bukti (termasuk yang terlambat), dan tenggat 12 bulan ke depan."""
+        from app.compliance.campaigns import _basis
+        owned = [c for c, ob in self.ctrls if c.owner_id and ob.state == "ACTIVE"]
+        run, plan = [str(c.id) for c in owned[:6]], [str(c.id) for c in owned[6:12]]
+        q = lambda n: self.d(n)  # noqa: E731
+        camp = AssessmentCampaign(id=self.uid2(), name="Asesmen kontrol prioritas", period_start=q(-30), period_end=q(45), assessment_type="BOTH",
+                                  scope_definition={"control_ids": run}, resolved_control_ids=run, basis_versions=_basis(self.db, run),
+                                  state="IN_PROGRESS", created_by=self.u["officer"].id, created_at=self.at2(-32), started_at=self.at2(-30))
+        self.db.add(camp)
+        if plan:
+            self.db.add(AssessmentCampaign(id=self.uid2(), name="Asesmen lanjutan", period_start=q(46), period_end=q(120), assessment_type="BOTH",
+                                           scope_definition={"control_ids": plan}, resolved_control_ids=plan, basis_versions=_basis(self.db, plan),
+                                           created_by=self.u["officer"].id, created_at=self.at2(-5)))
+        self.flush()
+        for i, c in enumerate(owned[:5]):
+            self.db.add(EvidenceRequest(id=self.uid2(), control_id=c.id, campaign_id=camp.id, description=f"Unggah {c.expected_evidence_type.lower()} periode berjalan",
+                                        expected_type=c.expected_evidence_type, period_start=q(-30), period_end=q(0), owner_id=c.owner_id,
+                                        due_date=q(-3 if i == 0 else 7 + i), created_by=self.u["officer"].id, created_at=self.at2(-14)))
+            self.bump("evidence_requests")
+        self.flush()
+        for ob in self.obs:
+            self.bump("occurrences", generate_for(self.db, ob))
+
     def run(self):
         self.db.execute(text("SET LOCAL rcip.seeding = 'on'"))
         self.users()
@@ -507,6 +553,8 @@ class Gen:
         self.evidence_and_assessments()
         self.findings()
         self.reports()
+        self.flush()
+        self.campaigns_and_requests()
         self.flush()
         return self.stats
 

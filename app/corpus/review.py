@@ -9,25 +9,23 @@ from typing import Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.compliance.common import get_or_404, iso, now, require_text, sid, user_names, require_citations
 from app.compliance.legal_position import legal_position_view, record_legal_position
 from app.compliance.models import ApplicabilityDecision, Control, Obligation, ObligationControlMap
 from app.corpus.models import (Change, ChangeSet, Document, DocumentVersion, Provision, ProvisionVersion, Relationship,
-                               TaxonomyLabel)
-from app.platform.governance import audit, enforce_maker_checker, record_approval
-from app.platform.models import AppUser, Outbox
+                               TaxonomyLabel, TaxonomyRule)
+from app.platform.events import acknowledge_impact, publish
+from app.platform.governance import audit, enforce_maker_checker, record_approval, submit_for_approval
+from app.platform.models import AppUser
+from app.corpus.services import compute_amendment_changes, derive_status
 from app.platform.permissions import require
 from app.shared.database import get_db
 from app.shared.errors import AppError
 from app.shared.schemas import ResponseWrapper
 from app.shared.vocabularies import AppRole, ControlPoint
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert      # <- baris baru
-
-from app.corpus.models import (Change, ChangeSet, Document, DocumentVersion, Provision, ProvisionVersion, Relationship,
-                               TaxonomyLabel, TaxonomyRule)          # <- tambah TaxonomyRule
 
 router = APIRouter(prefix="/api/v1/corpus", tags=["corpus-review"])
 R = AppRole
@@ -141,18 +139,20 @@ def _change_dto(db: Session, c: Change, label: str, names: dict) -> dict:
             "legal_question": c.legal_question, **legal_position_view(db, c.legal_position_id, names),
             "validated_by": names.get(sid(c.validated_by)), "validated_by_id": sid(c.validated_by),
             "validated_at": iso(c.validated_at), "confirmed_by": names.get(sid(c.confirmed_by)),
-            "confirmed_at": iso(c.confirmed_at), "return_reason": c.return_reason, "impact": c.impact or {}}
+            "confirmed_at": iso(c.confirmed_at), "return_reason": c.return_reason, "impact": c.impact or {},
+            "ai_summary": c.ai_summary, "ai_impact": c.ai_impact, "instruction": c.instruction,
+            "claimed_by": names.get(sid(c.claimed_by)), "claimed_by_id": sid(c.claimed_by), "claimed_at": iso(c.claimed_at)}
 
 
 def _coverage(db: Session, cs: ChangeSet, changed: int) -> dict:
     """BR-RCI-002-2: setiap pasal di kedua versi diperhitungkan (berubah/tidak berubah/ditambah/dihapus).
     Change set tanpa perubahan berstatus NO_CHANGE (FR-RCI-001 a); lintas dokumen berstatus CROSS_DOCUMENT."""
     if cs.is_cross_document:
-        bv, nv = db.get(DocumentVersion, cs.base_version_id), db.get(DocumentVersion, cs.new_version_id)
+        bv = db.get(DocumentVersion, cs.base_version_id)
         target = db.get(Document, bv.document_id)
         return {"status": "CROSS_DOCUMENT", "trigger_type": cs.trigger_type, "is_cross_document": True,
                 "amended_document": target.canonical_number, "amended_version": bv.version_number,
-                "provisions_base": 0, "provisions_new": 0, "provisions_total": 0, "unchanged": 0}
+                "provisions_base": 0, "provisions_new": 0, "provisions_total": 0, "unchanged": 0, "flags": cs.flags or []}
     def pids(vid):
         return set(db.scalars(select(ProvisionVersion.provision_id).where(ProvisionVersion.document_version_id == vid)))
     base, new = pids(cs.base_version_id), pids(cs.new_version_id)
@@ -162,7 +162,7 @@ def _coverage(db: Session, cs: ChangeSet, changed: int) -> dict:
     touched = len(set(db.scalars(select(ProvisionVersion.provision_id).where(ProvisionVersion.id.in_(pv_ids))))) if pv_ids else changed
     return {"provisions_base": len(base), "provisions_new": len(new), "provisions_total": union,
             "unchanged": union - touched, "status": "NO_CHANGE" if changed == 0 else "OPEN",
-            "trigger_type": cs.trigger_type, "is_cross_document": False}
+            "trigger_type": cs.trigger_type, "is_cross_document": False, "flags": cs.flags or []}
 
 @router.get("/changesets", response_model=ResponseWrapper[list])
 def list_changesets(db: Session = Depends(get_db), _: AppUser = Depends(CHANGE_READ)):
@@ -196,6 +196,59 @@ def get_changeset(cs_id: str, db: Session = Depends(get_db), _: AppUser = Depend
                                  **_coverage(db, cs, len(changes))})
 
 
+@router.post("/changes/{cid}/claim", response_model=ResponseWrapper[dict])
+def claim_change(cid: str, release: bool = False, db: Session = Depends(get_db), user: AppUser = Depends(CHANGE_MAKER)):
+    """Ambil (atau lepaskan) satu perubahan dari antrean supaya tidak dikerjakan dua orang."""
+    c = _change(db, cid, {"DETECTED", "IN_REVIEW"})
+    if c.claimed_by and str(c.claimed_by) != str(user.id):
+        raise AppError(409, "ALREADY_CLAIMED", f"Perubahan ini sedang dikerjakan {user_names(db).get(sid(c.claimed_by))}")
+    c.claimed_by, c.claimed_at = (None, None) if release else (user.id, now())
+    if not release:
+        c.review_state = "IN_REVIEW"
+    audit(db, user.id, "CHANGE_RELEASED" if release else "CHANGE_CLAIMED", "change", c.id, after={"review_state": c.review_state})
+    db.commit()
+    return ResponseWrapper(data={"id": str(c.id), "claimed_by": None if release else user.username})
+
+
+class EditorialIn(BaseModel):
+    change_ids: list[str]
+    justification: str
+
+
+@router.post("/changesets/{cs_id}/mark-editorial", response_model=ResponseWrapper[dict])
+def mark_editorial(cs_id: str, body: EditorialIn, db: Session = Depends(get_db), user: AppUser = Depends(CHANGE_MAKER)):
+    """E5.2: tandai beberapa perubahan sekaligus sebagai EDITORIAL_ONLY dengan satu justifikasi yang tercatat."""
+    cs, why = get_or_404(db, ChangeSet, cs_id), require_text(body.justification, "justification")
+    n = 0
+    for cid in body.change_ids:
+        c = _change(db, cid, {"DETECTED", "IN_REVIEW"})
+        if c.change_set_id != cs.id:
+            raise AppError(422, "NOT_IN_CHANGESET", "Perubahan bukan bagian dari change set ini")
+        c.semantic_type, c.analyst_material, c.review_reason, c.review_state = "EDITORIAL_ONLY", False, why, "REJECTED"
+        c.validated_by, c.validated_at = user.id, now()
+        audit(db, user.id, "CHANGE_REJECTED_NOT_MATERIAL", "change", c.id, after={"semantic_type": "EDITORIAL_ONLY", "reason": why, "bulk": True})
+        n += 1
+    db.commit()
+    return ResponseWrapper(data={"marked": n})
+
+
+class AckIn(BaseModel):
+    note: str
+
+
+@router.post("/changes/{cid}/acknowledge-impact", response_model=ResponseWrapper[dict])
+def acknowledge(cid: str, body: AckIn, db: Session = Depends(get_db),
+                user: AppUser = Depends(require("change_review", "U", only=[R.COMPLIANCE_OFFICER]))):
+    """Group B menutup lingkar propagasi: dampak perubahan material sudah dipahami (event IMPACT_ACKNOWLEDGED)."""
+    c, note = _change(db, cid, {"MATERIAL_CONFIRMED"}), require_text(body.note, "note")
+    if (c.impact or {}).get("acknowledged_by"):
+        raise AppError(409, "ALREADY_ACKNOWLEDGED", "Dampak perubahan ini sudah dikonfirmasi")
+    c.impact = {**(c.impact or {}), "acknowledged_by": user.username, "acknowledged_at": now().isoformat(), "acknowledged_note": note}
+    acknowledge_impact(db, c.id, user, note)
+    db.commit()
+    return ResponseWrapper(data={"id": str(c.id), "impact": c.impact})
+
+
 def _change(db: Session, cid: str, allowed: set[str]) -> Change:
     c = get_or_404(db, Change, cid)
     if c.review_state not in allowed:
@@ -217,6 +270,8 @@ def validate_change(cid: str, body: ValidateChangeIn, db: Session = Depends(get_
           before=before, after={"review_state": c.review_state, "material": body.material,
                                 "semantic_type": body.semantic_type, "reason": reason,
                                 "deterministic_is_material": c.is_material})
+    if body.material:
+        submit_for_approval(db, "change", c.id, "change_review", [user.id], user.id, "Materialitas perubahan peraturan", "perubahan")
     db.commit()
     return ResponseWrapper(data={"id": str(c.id), "review_state": c.review_state})
 
@@ -253,6 +308,9 @@ def propagate_material_change(db: Session, c: Change, actor_id) -> dict:
                   before={"state": ob.state}, after={"state": "REVIEW_REQUIRED", "change_id": str(c.id)})
             ob.state = "REVIEW_REQUIRED"
             impact["obligations"].append(str(ob.id))
+            for m in db.scalars(select(ObligationControlMap).where(ObligationControlMap.obligation_id == ob.id,
+                                                                   ObligationControlMap.state == "CONFIRMED")):
+                m.state = "REVIEW_REQUIRED"  # FR-RCM-003 (c): pemetaan ikut ditinjau saat kewajiban sumbernya berubah
         ob_ids = [o.id for o in obs]
         if ob_ids:
             for ctl in db.scalars(select(Control).join(ObligationControlMap, ObligationControlMap.control_id == Control.id)
@@ -273,9 +331,11 @@ def propagate_material_change(db: Session, c: Change, actor_id) -> dict:
     else:
         impact["note"] = "Pasal baru: jalankan keberlakuan & ekstraksi kewajiban untuk ketentuan ini."
     c.impact = impact
-    db.add(Outbox(event_type="CHANGE_MATERIAL_CONFIRMED", correlation_id=uuid.uuid4(), delivered_at=now(),
-                  payload={"change_id": str(c.id), "base_pv_ids": [str(c.base_pv_id)] if c.base_pv_id else [],
-                           "impact": impact}))
+    publish(db, "CHANGE_MATERIALITY_CONFIRMED", {
+        "change_id": str(c.id), "changeset_id": str(c.change_set_id), "before_provision_version_id": sid(c.base_pv_id),
+        "after_provision_version_id": sid(c.new_pv_id), "final_change_type": c.semantic_type or c.change_type, "materiality": "MATERIAL",
+        "impact_surface": {"applicability_decision_ids": impact["applicability_decisions"], "obligation_ids": impact["obligations"],
+                           "control_ids": impact["controls"]}}, db.get(AppUser, actor_id) if actor_id else None)
     audit(db, actor_id, "IMPACT_PROPAGATED", "change", c.id, after=impact)
     return impact
 
@@ -322,6 +382,8 @@ def list_relationships(document_id: Optional[str] = None, db: Session = Depends(
                                   "state": r.state, "note": r.note, "proposed_by": names.get(sid(r.proposed_by)), "proposed_by_id": sid(r.proposed_by),
                                   "confirmed_by": names.get(sid(r.confirmed_by)),
                                   "legal_note": r.legal_note, "legal_reviewer": names.get(sid(r.legal_reviewer_id)),
+                                  "retract_reason": r.retract_reason, "retract_requested_by_id": sid(r.retract_requested_by),
+                                  "retracted_by": names.get(sid(r.retracted_by)),
                                   "reject_reason": r.reject_reason, "rejected_by": names.get(sid(r.rejected_by)),
                                   "source_document_id": str(r.source_document_id),
                                   "target_document_id": str(r.target_document_id),
@@ -359,7 +421,8 @@ STATUS_CHANGING = {"AMENDS", "REVOKES", "PARTIALLY_REVOKES", "SUPERSEDES"}
 
 # FR-RKM-009 krit. 2: relasi invers dibentuk otomatis (diturunkan saat dibaca, sehingga selalu konsisten)
 INVERSE = {"AMENDS": "AMENDED_BY", "REVOKES": "REVOKED_BY", "PARTIALLY_REVOKES": "PARTIALLY_REVOKED_BY",
-           "SUPERSEDES": "SUPERSEDED_BY", "REFERS_TO": "REFERRED_TO_BY", "IMPLEMENTS": "IMPLEMENTED_BY"}
+           "SUPERSEDES": "SUPERSEDED_BY", "REFERS_TO": "REFERENCED_BY", "IMPLEMENTS": "IMPLEMENTED_BY",
+           "REISSUE_OF": "REISSUED_AS", "CORRECTION_OF": "CORRECTED_BY"}
 
 
 def _pv_document(db: Session, pv_id) -> Optional[str]:
@@ -410,7 +473,7 @@ def _check_cycle(db: Session, source_id, target_id, relation_type: str, exclude_
                        f"(status {cyc.state})", {"conflicting_relationship_id": str(cyc.id)})
     
 # Jenis relasi antarperaturan (FRD tabel relasi; SUPERSEDES = menggantikan, BR-RKM-009-5)
-REL_TYPES = {"AMENDS", "REVOKES", "PARTIALLY_REVOKES", "SUPERSEDES", "REFERS_TO", "IMPLEMENTS"}
+REL_TYPES = set(INVERSE)  # REISSUE_OF = terbit ulang, CORRECTION_OF = koreksi; keduanya tidak mengubah status
 # Dokumen yang sudah tidak berlaku: hanya boleh dirujuk (REFERS_TO), tidak boleh diubah statusnya lagi
 ENDED_STATUS = {"REVOKED": "sudah dicabut", "SUPERSEDED": "sudah digantikan"}
 
@@ -418,10 +481,10 @@ ENDED_STATUS = {"REVOKED": "sudah dicabut", "SUPERSEDED": "sudah digantikan"}
 def _validate_relationship_target_status(target, relation_type: str):
     """Validasi relasi baru terhadap dokumen yang sudah REVOKED atau SUPERSEDED."""
     if target.status in ENDED_STATUS:
-        if relation_type == "REFERS_TO":
+        if relation_type not in STATUS_CHANGING:
             return (
                 f"Peringatan: dokumen target sudah berstatus {target.status} "
-                f"({ENDED_STATUS[target.status]}), tetapi relasi REFERS_TO tetap diperbolehkan."
+                f"({ENDED_STATUS[target.status]}), tetapi relasi {relation_type} tetap diperbolehkan."
             )
 
         raise AppError(
@@ -596,6 +659,12 @@ def confirm_relationship(
         )
 
     audit(db, user.id, "RELATIONSHIP_CONFIRMED", "relationship", r.id)
+    publish(db, "RELATIONSHIP_CONFIRMED", {
+        "relationship_id": str(r.id), "relation_type": r.relation_type, "source_document_id": str(r.source_document_id),
+        "target_document_id": str(r.target_document_id), "changes_status": bool(new_status)}, user)
+    if new_status:
+        publish(db, "DOCUMENT_STATUS_CHANGED", {"document_id": str(target.id), "document": target.canonical_number, "status": new_status,
+                                                "affected_provision_version_ids": r.affected_provisions or []}, user)
     cross = _cross_document_changeset(db, r, user.id) if r.relation_type == "AMENDS" else None
     db.commit()
 
@@ -627,8 +696,9 @@ def _cross_document_changeset(db: Session, r: Relationship, actor_id) -> Optiona
                    is_cross_document=True, created_by=actor_id)
     db.add(cs)
     db.flush()
+    changes = compute_amendment_changes(db, cs, base, new)
     audit(db, actor_id, "CHANGESET_CREATED", "change_set", cs.id,
-          after={"trigger": "RELATIONSHIP_AMENDS", "cross_document": True, "relationship_id": str(r.id)})
+          after={"trigger": "RELATIONSHIP_AMENDS", "cross_document": True, "relationship_id": str(r.id), "changes": len(changes)})
     return cs
 
 
@@ -643,6 +713,50 @@ def _relationship(db: Session, rid: str, allowed: set[str]) -> Relationship:
 
 class NoteIn(BaseModel):
     note: str
+
+
+@router.post("/relationships/{rid}/retract", response_model=ResponseWrapper[dict])
+def request_retraction(rid: str, body: ReasonIn, db: Session = Depends(get_db), user: AppUser = Depends(REL_UPDATE)):
+    """FRD Eksibit 23: Analis menarik relasi. Relasi yang mengubah status hukum menunggu persetujuan Manajer."""
+    r, reason = _relationship(db, rid, {"CONFIRMED"}), require_text(body.reason, "reason")
+    r.retract_reason, r.retract_requested_by = reason, user.id
+    r.state = "RETRACTION_REQUESTED" if r.relation_type in STATUS_CHANGING else "RETRACTED"
+    if r.state == "RETRACTED":
+        r.retracted_by = user.id
+    else:
+        submit_for_approval(db, "relationship", r.id, "relationship", [user.id], user.id, "Penarikan relasi peraturan", "regulasi")
+    audit(db, user.id, f"RELATIONSHIP_{r.state}", "relationship", r.id, before={"state": "CONFIRMED"}, after={"state": r.state, "reason": reason})
+    db.commit()
+    return ResponseWrapper(data={"id": str(r.id), "state": r.state})
+
+
+@router.post("/relationships/{rid}/retract-decision", response_model=ResponseWrapper[dict])
+def decide_retraction(rid: str, body: DecisionIn, db: Session = Depends(get_db), user: AppUser = Depends(STATUS_APPROVE)):
+    """Disetujui → status dokumen target dihitung ulang dan objek hilirnya ditandai lewat event."""
+    r = _relationship(db, rid, {"RETRACTION_REQUESTED"})
+    if body.outcome not in ("APPROVED", "REJECTED"):
+        raise AppError(422, "BAD_OUTCOME", "outcome harus APPROVED atau REJECTED")
+    if body.outcome == "REJECTED":
+        require_text(body.reason, "reason")
+    enforce_maker_checker(user.id, r.retract_requested_by, None, "relationship", r.id)
+    target = db.get(Document, r.target_document_id)
+    if body.outcome == "APPROVED":
+        r.state, r.retracted_by = "RETRACTED", user.id
+        db.flush()
+        before = target.status
+        if target.status_basis == "RELATIONSHIP":  # override Analis tidak ikut dibatalkan
+            derive_status(db, target)
+        if target.status != before:
+            target.status_changed_by = user.id
+            audit(db, user.id, "DOCUMENT_STATUS_CHANGED", "document", target.id, before={"status": before},
+                  after={"status": target.status, "basis": target.status_basis, "reason": f"Relasi ditarik: {r.retract_reason}"})
+            publish(db, "DOCUMENT_STATUS_CHANGED", {"document_id": str(target.id), "document": target.canonical_number,
+                                                    "status": target.status, "affected_provision_version_ids": []}, user)
+    else:
+        r.state = "CONFIRMED"
+    audit(db, user.id, f"RELATIONSHIP_RETRACTION_{body.outcome}", "relationship", r.id, after={"state": r.state, "reason": body.reason})
+    db.commit()
+    return ResponseWrapper(data={"id": str(r.id), "state": r.state, "target_status": target.status})
 
 
 @router.post("/relationships/{rid}/reject", response_model=ResponseWrapper[dict])

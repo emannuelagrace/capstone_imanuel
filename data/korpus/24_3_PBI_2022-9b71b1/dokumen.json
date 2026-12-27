@@ -1,0 +1,34 @@
+{
+  "canonical_number": "24/3/PBI/2022",
+  "created_at": "2026-12-15T06:45:41.281775+00:00",
+  "deleted_at": null,
+  "enacted_date": "2022-02-22",
+  "format": 2,
+  "gazette_ref": "LN 2022/53",
+  "id": "3afd6b45-1fcb-433c-9ae7-ce64b34ed6ce",
+  "instrument_type": "PBI",
+  "is_synthetic": false,
+  "issuer": "Bank Indonesia",
+  "labels": [
+    {
+      "dimension": "POPULATION",
+      "reason": "Kata kunci judul: 'bank umum'",
+      "source": "RULE",
+      "state": "SUGGESTED",
+      "value": "Bank umum"
+    }
+  ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2022-02-24",
+  "source": {
+    "base_url": "https://www.bi.go.id",
+    "category": "BANK_INDONESIA",
+    "issuer_name": "Bank Indonesia",
+    "name": "BANK_INDONESIA",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "PERUBAHAN ATAS PERATURAN BANK INDONESIA NOMOR 23/13/PBI/2021 TENTANG RASIO PEMBIAYAAN INKLUSIF MAKROPRUDENSIAL BAGI BANK UMUM KONVENSIONAL, BANK UMUM SYARIAH, DAN UNIT USAHA SYARIAH",
+  "unverified_source": false,
+  "year": 2022
+}

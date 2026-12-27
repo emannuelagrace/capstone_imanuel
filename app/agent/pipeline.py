@@ -1,32 +1,35 @@
-"""Agen AI RCIP: langkah 1-15 alur PDF otomatis sampai TITIK KENDALI MANUSIA.
-Agen = MAKER (akun nonaktif 'ai.agent'); persetujuan tetap manusia (maker-checker di app + DB)."""
+"""Asisten AI RCIP: menyiapkan DRAF dan SARAN, tidak pernah membuat keputusan (R-04, TRD Lampiran B, slide 21).
+
+Yang dikerjakan: ringkasan perubahan, saran label, draf kewajiban (AI_DRAFT), pra-tinjau bukti, dan narasi pada draf laporan
+yang SUDAH dibuat manusia. Yang tidak pernah dikerjakan: mengunduh/menerbitkan dokumen, menyusun atau mengajukan keputusan
+keberlakuan, menilai materialitas, membuat asesmen, temuan, tindakan remediasi, risiko, kontrol, atau laporan.
+
+Seluruh aksinya tercatat di jejak audit sebagai aktor SYSTEM (akun nonaktif 'ai.agent', tidak bisa login, tanpa wewenang)."""
+import io
 import json
 import logging
 import re
-import io
 import zipfile
 from collections import Counter
-from datetime import date, timedelta
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.agent import prompts as P
 from app.ai import llm
 from app.ai.gateway import AIUnavailableException, extract_obligations
-from app.compliance import applicability as A, findings as FI, reporting as RP, router as CR, services
-from app.compliance.models import (ApplicabilityDecision, ComplianceReport, Control, Evidence, Finding,
-                                   Obligation, ObligationControlMap, OrganisationProfile, Risk)
+from app.compliance.models import (ApplicabilityDecision, ComplianceReport, Control, Evidence, Obligation,
+                                   ObligationControlMap)
+from app.compliance.router import draft_fields
 from app.corpus.models import Change, Document, DocumentVersion, Provision, ProvisionVersion, TaxonomyLabel
 from app.corpus.review import allowed_values
-from app.platform.config_service import get_value, window_days
-from app.platform.governance import audit
+from app.platform.config_service import get_value
+from app.platform.governance import audit, register_system_actor
 from app.platform.models import AppUser
 from app.shared.config import settings
 from app.shared.database import SessionLocal
 from app.shared.errors import AppError
 from app.shared.storage import get_object
-from app.agent.precheck import screen
 
 logger = logging.getLogger("rcip.agent")
 AGENT_USERNAME = "ai.agent"
@@ -40,9 +43,13 @@ def agent_user(db: Session) -> AppUser:
     u = db.scalar(select(AppUser).where(AppUser.username == AGENT_USERNAME))
     if u is None:  # akun sistem: nonaktif, tidak bisa login, tidak muncul di pemilih pengguna
         u = AppUser(username=AGENT_USERNAME, email="ai.agent@rcip.local", hashed_password="!no-login",
-                    role="COMPLIANCE_OFFICER", roles=["COMPLIANCE_OFFICER"], is_active=False)
+                    role="SYSTEM", roles=[], is_active=False)  # tanpa satu pun wewenang pada matriks RBAC
         db.add(u)
         db.flush()
+    elif u.roles or u.role != "SYSTEM":  # akun lama masih menyamar sebagai Pejabat Kepatuhan
+        u.role, u.roles, u.is_active = "SYSTEM", [], False
+        db.flush()
+    register_system_actor(u.id)  # aksinya dicatat sebagai SYSTEM, bukan USER
     return u
 
 
@@ -62,31 +69,7 @@ def _internal_ok() -> bool:
     return settings.AGENT_ALLOW_INTERNAL_DATA
 
 
-# ---- 1. ingestion (+ publikasi opsional)
-def stage_ingest(db: Session, agent: AppUser, limit: int) -> dict:
-    from app.corpus.crawler import crawl
-    rep = crawl(db, agent.id, limit)
-    c = Counter(r["status"] for r in rep)
-    return {"drafts": c["DRAFT_CREATED"], "duplicates": c["DUPLICATE"], "needs_manual": c["NEEDS_MANUAL_UPLOAD"],
-            "failed": c["FAILED"]}
-
-
-def stage_publish(db: Session, agent: AppUser, limit: int) -> dict:
-    if not settings.AGENT_AUTO_PUBLISH:
-        return {"skipped": "AGENT_AUTO_PUBLISH=false (terbit tetap oleh Analis)"}
-    from app.corpus.router import publish
-    out = Counter()
-    for dv in db.scalars(select(DocumentVersion).where(DocumentVersion.state == "SEGMENTED_DRAFT").limit(limit)):
-        try:
-            publish(str(dv.id), db, agent)
-            out["published"] += 1
-        except AppError as e:  # mis. teks OCR belum dikonfirmasi -> tinggal untuk Analis
-            db.rollback()
-            out[e.code] += 1
-    return dict(out)
-
-
-# ---- 2. ringkasan perubahan (diff tetap deterministik)
+# ---- 1. ringkasan perubahan (diff tetap deterministik)
 def stage_changes(db: Session, agent: AppUser, limit: int) -> dict:
     out = Counter()
     rows = db.scalars(select(Change).where(Change.ai_summary.is_(None),
@@ -101,12 +84,12 @@ def stage_changes(db: Session, agent: AppUser, limit: int) -> dict:
         except ValueError:
             out["rejected_by_guard"] += 1
             continue
-        c.ai_summary, c.ai_impact, c.ai_material = r.summary, r.impact_hint, r.material
+        c.ai_summary, c.ai_impact = r.summary, r.impact_hint  # materialitas dinilai Analis, dikonfirmasi Manajer
         out["summarised"] += 1
     return dict(out)
 
 
-# ---- 3. klasifikasi (label SUGGESTED, dikonfirmasi analis)
+# ---- 2. klasifikasi (label SUGGESTED, dikonfirmasi analis)
 DIMS = ("THEME", "POPULATION", "INDUSTRY", "TOPIC")   
 
 
@@ -134,46 +117,7 @@ def stage_classify(db: Session, agent: AppUser, limit: int) -> dict:
     return dict(out)
 
 
-# ---- 5. keberlakuan (AI = maker, Manajer = checker)
-def stage_applicability(db: Session, agent: AppUser, limit: int) -> dict:
-    profile = db.scalar(select(OrganisationProfile).limit(1))
-    if profile is None:
-        return {"skipped": "belum ada profil organisasi"}
-    if not _internal_ok():
-        return {"skipped": "AGENT_ALLOW_INTERNAL_DATA=false (profil organisasi tidak dikirim ke LLM)"}
-    floor, out = get_value(db, "ai.confidence_floor"), Counter()
-    done = select(ApplicabilityDecision.target_version_id).where(ApplicabilityDecision.profile_id == profile.id)
-    prof = {"entity_type": profile.entity_type, "licenses": profile.licenses, "business_lines": profile.business_lines}
-    for dv in db.scalars(select(DocumentVersion).where(DocumentVersion.state == "PUBLISHED",
-                                                       DocumentVersion.id.not_in(done)).limit(limit)):
-        doc, rows = db.get(Document, dv.document_id), _provisions(db, dv.id)
-        by_label = {p.number_label: str(pv.id) for pv, p in rows}
-        baseline = A.suggest_applicability(db, profile, dv)
-        try:
-            d = llm.ask_json(db, "applicability_drafter",
-                             P.applicability_prompt(prof, doc.title_id, doc.status, baseline,
-                                                    [(p.number_label, pv.text) for pv, p in rows[:40]]),
-                             P.ApplicabilityDraft)
-        except ValueError:
-            out["rejected_by_guard"] += 1
-            continue
-        cited = [by_label[x] for x in d.cited_labels if x in by_label]
-        scope = [by_label[x] for x in d.scope_labels if x in by_label]
-        res = A.create_decision(A.DecisionDraftIn(
-            version_id=str(dv.id), profile_id=str(profile.id), decision_value=d.decision_value,
-            reason=f"[Draf AI, keyakinan {d.confidence:.2f}] {d.reason}",
-            cited_provision_version_ids=cited, scope_provision_version_ids=scope), db, agent)
-        ok = (d.confidence >= floor and cited and d.decision_value != "REQUIRES_FURTHER_REVIEW"
-              and (d.decision_value != "PARTIALLY_APPLICABLE" or scope))
-        if ok:
-            A.submit(res.data["id"], db, agent)  # -> PENDING_APPROVAL: menunggu Manajer Kepatuhan
-            out["submitted_to_manager"] += 1
-        else:
-            out["left_for_officer"] += 1  # tetap IN_ASSESSMENT: Pejabat menindaklanjuti
-    return dict(out)
-
-
-# ---- 6. ekstraksi kewajiban (AI_DRAFT)
+# ---- 3. ekstraksi kewajiban (AI_DRAFT)
 def stage_obligations(db: Session, agent: AppUser, limit: int) -> dict:
     floor, out = get_value(db, "ai.confidence_floor"), Counter()
     for d in db.scalars(select(ApplicabilityDecision).where(
@@ -197,44 +141,15 @@ def stage_obligations(db: Session, agent: AppUser, limit: int) -> dict:
             for o in res.parsed.obligations:
                 db.add(Obligation(
                     applicability_decision_id=d.id, primary_citation_id=pv.id, original_text=pv.text,
-                    plain_language_summary=o.plain_language_summary, required_actions=o.required_actions,
-                    frequency=o.frequency, deadline_expression=o.deadline_expression,
-                    required_evidence=o.required_evidence, confidence=o.confidence, derived_from_ai=True,
+                    **draft_fields(o, pv.text), confidence=o.confidence, derived_from_ai=True,
+                    effective_date=db.get(DocumentVersion, pv.document_version_id).effective_date,
                     state="AI_DRAFT", supporting_phrases=o.supporting_phrases, ai_call_id=res.log_id,
-                    model_id=res.model_id, low_confidence=o.confidence < floor,
-                    regulated_entity=o.regulated_entity, prohibited_actions=o.prohibited_actions,
-                    condition_text=o.condition, reporting_recipient=o.reporting_recipient,
-                    materiality=o.materiality))
+                    model_id=res.model_id, low_confidence=o.confidence < floor))
                 out["obligations"] += 1
             audit(db, agent.id, "OBLIGATION_AI_DRAFTED", "provision_version", pv.id, after={"by": "AI_AGENT"})
             db.commit()
     return dict(out)
 
-
-# ---- 8. risiko & kontrol (PROPOSED sampai Pejabat menetapkan pemilik)
-def stage_risk_control(db: Session, agent: AppUser, limit: int) -> dict:
-    out = Counter()
-    has_risk = select(Risk.id).where(Risk.obligation_id == Obligation.id).exists()
-    for ob in db.scalars(select(Obligation).where(Obligation.state == "ACTIVE", ~has_risk).limit(limit)):
-        try:
-            r = llm.ask_json(db, "risk_control_mapper",
-                             P.risk_prompt(ob.plain_language_summary, ob.original_text, ob.frequency,
-                                           ob.deadline_expression, ob.required_evidence), P.RiskControlProposal)
-        except ValueError:
-            out["rejected_by_guard"] += 1
-            continue
-        risk = Risk(obligation_id=ob.id, title=r.risk_title[:200], severity=r.severity, origin="AI")
-        db.add(risk)
-        db.flush()
-        for c in r.controls:
-            ctl = Control(title=c.title[:200], risk_id=risk.id, owner_id=None, origin="AI", review_state="PROPOSED")
-            db.add(ctl)
-            db.flush()
-            db.add(ObligationControlMap(obligation_id=ob.id, control_id=ctl.id))
-            audit(db, agent.id, "CONTROL_AI_PROPOSED", "control", ctl.id, after={"obligation_id": str(ob.id)})
-            out["controls_proposed"] += 1
-        out["risks"] += 1
-    return dict(out)
 
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip().lower()
@@ -258,18 +173,13 @@ def _evidence_text(raw: bytes, filename: str, limit: int = 6000) -> str:
         return ""
     return re.sub(r"[ \t]+", " ", txt).strip()[:limit]
 
-# ---- 9. pra-tinjau bukti (AI TIDAK membuat bukti)
+# ---- 4. pra-tinjau bukti (AI TIDAK membuat bukti)
 def stage_evidence(db: Session, agent: AppUser, limit: int) -> dict:
     if not _internal_ok():
         return {"skipped": "AGENT_ALLOW_INTERNAL_DATA=false"}
     out = Counter()
     for ev in db.scalars(select(Evidence).where(Evidence.state == "SUBMITTED", Evidence.ai_review.is_(None),
                                                 Evidence.control_id.is_not(None)).limit(limit)):
-        try:
-            screen(db, ev)
-            out["prechecked"] += 1
-        except ValueError:
-            out["rejected_by_guard"] += 1
         ctl = db.get(Control, ev.control_id)
         ob = db.scalar(select(Obligation).join(ObligationControlMap, ObligationControlMap.obligation_id == Obligation.id)
                        .where(ObligationControlMap.control_id == ctl.id).limit(1))
@@ -299,99 +209,31 @@ def stage_evidence(db: Session, agent: AppUser, limit: int) -> dict:
     return dict(out)
 
 
-# ---- 10. draf asesmen (AI = assessor, Pejabat mengajukan, Manajer sign-off)
-def stage_assessment(db: Session, agent: AppUser, limit: int) -> dict:
-    if not _internal_ok():
-        return {"skipped": "AGENT_ALLOW_INTERNAL_DATA=false"}
+# ---- 5. narasi pada draf laporan yang dibuat Pejabat Kepatuhan
+def stage_report_narrative(db: Session, agent: AppUser, limit: int) -> dict:
     out = Counter()
-    ids = [r[0] for r in db.execute(text("""
-        SELECT c.id FROM compliance.control c
-        WHERE c.review_state = 'APPROVED'
-          AND EXISTS (SELECT 1 FROM compliance.evidence e WHERE e.control_id = c.id AND e.state = 'ACCEPTED')
-          AND NOT EXISTS (SELECT 1 FROM compliance.assessment a WHERE a.control_id = c.id
-                          AND a.state IN ('CONCLUDED','PENDING_SIGNOFF','SIGNED_OFF'))
-        LIMIT :n"""), {"n": limit})]
-    for cid in ids:
-        ctl = db.get(Control, cid)
-        ob = db.scalar(select(Obligation).join(ObligationControlMap, ObligationControlMap.obligation_id == Obligation.id)
-                       .where(ObligationControlMap.control_id == cid).limit(1))
-        ev = [f"{e.filename}: {e.description or '-'} | saran pra-tinjau: {e.ai_review}" for e in
-              db.scalars(select(Evidence).where(Evidence.control_id == cid, Evidence.state == "ACCEPTED"))]
+    for rep in db.scalars(select(ComplianceReport).where(ComplianceReport.state == "DRAFT", ~ComplianceReport.payload.has_key("ai_narrative"))
+                          .order_by(ComplianceReport.created_at.desc()).limit(min(limit, 3))):
+        m = rep.payload.get("metrics") or {}
+        facts = {k: m[k] for k in ("active_obligations", "with_control", "with_effective_control", "gaps", "open_findings",
+                                   "overdue_actions", "compliance_score_percent", "findings_by_severity") if k in m}
+        facts["regulatory_changes"] = rep.payload.get("regulatory_changes", [])[:5]
+        blob = json.dumps(facts, default=str)
         try:
-            r = llm.ask_json(db, "assessment_drafter",
-                             P.assessment_prompt(ctl.title, ob.plain_language_summary if ob else "-", ev),
-                             P.AssessmentDraft)
-            CR.assess(str(cid), CR.AssessmentIn(design_result=r.design_result, operating_result=r.operating_result,
-                                                design_rationale=f"[Draf AI] {r.design_rationale}",
-                                                operating_rationale=f"[Draf AI] {r.operating_rationale}"), db, agent)
-            out["assessments_drafted"] += 1
-        except (ValueError, AppError) as e:
-            db.rollback()
-            out["skipped"] += 1
-            logger.info("asesmen %s dilewati: %s", cid, e)
-    return dict(out)
-
-
-# ---- 11-12. gap -> temuan -> remediasi
-def stage_findings(db: Session, agent: AppUser, limit: int) -> dict:
-    created = services.scan_gaps_create_findings(db, agent.id)
-    for f in created:
-        audit(db, agent.id, "FINDING_AUTO_RAISED", "finding", f.id, after={"source_type": f.source_type, "by": "AI_AGENT"})
-    db.commit()
-    out = Counter(gaps_found=len(created))
-    if not _internal_ok():
-        return {**out, "enrichment": "dilewati (AGENT_ALLOW_INTERNAL_DATA=false)"}
-    for f in db.scalars(select(Finding).where(Finding.state == "OPEN", Finding.root_cause.is_(None)).limit(limit)):
-        ob = db.get(Obligation, f.obligation_id)
-        try:
-            r = llm.ask_json(db, "finding_enricher",
-                             P.finding_prompt(f.title, f.description, f.severity, ob.plain_language_summary or ""),
-                             P.FindingEnrichment)
+            n = llm.ask_json(db, "report_narrator", P.report_prompt(facts), P.ReportNarrative,
+                             grounding=lambda x: _numbers_ok(" ".join((x.executive_summary, x.key_gaps, x.regulatory_changes,
+                                                                        x.next_steps)), blob))
         except ValueError:
             out["rejected_by_guard"] += 1
             continue
-        f.root_cause, f.recommendation, f.priority = f"[Draf AI] {r.root_cause}", r.recommendation, r.priority
-        if f.owner_id:  # tindakan hanya dibuat bila temuan sudah punya pemilik manusia
-            due = date.today() + timedelta(days=min(r.due_in_days, window_days(db, f.severity)))
-            try:
-                FI.create_action(str(f.id), FI.RemediationIn(description=f"[Draf AI] {r.action_description}",
-                                                             due_date=due), db, agent)
-                out["actions_drafted"] += 1
-            except AppError:
-                db.rollback()
-        out["enriched"] += 1
+        rep.payload = {**rep.payload, "ai_narrative": {**n.model_dump(), "label": "AI_DRAFT", "model": settings.LLM_MODEL_NAME}}
+        audit(db, agent.id, "REPORT_AI_NARRATIVE", "compliance_report", rep.id, after={"by": "AI_AGENT"})
+        out["narrated"] += 1
     return dict(out)
 
 
-# ---- 15. draf laporan + narasi AI
-def stage_report(db: Session, agent: AppUser, limit: int) -> dict:
-    recent = db.scalar(select(ComplianceReport.id).where(ComplianceReport.generated_by == agent.id,
-                                                         ComplianceReport.state == "DRAFT",
-                                                         ComplianceReport.created_at > func.now() - text("interval '7 days'")))
-    if recent:
-        return {"skipped": "draf laporan AI minggu ini sudah ada"}
-    res = RP.create_report(RP.ReportIn(title=f"Laporan kepatuhan {date.today():%d-%m-%Y} (draf AI)"), db, agent)
-    rep = db.get(ComplianceReport, res.data["id"])
-    m = rep.payload["metrics"]
-    facts = {k: m[k] for k in ("active_obligations", "with_control", "with_effective_control", "gaps", "open_findings",
-                               "overdue_actions", "compliance_score_percent", "findings_by_severity") if k in m}
-    facts["regulatory_changes"] = rep.payload.get("regulatory_changes", [])[:5]
-    blob = json.dumps(facts, default=str)
-    try:
-        n = llm.ask_json(db, "report_narrator", P.report_prompt(facts), P.ReportNarrative,
-                         grounding=lambda x: _numbers_ok(" ".join((x.executive_summary, x.key_gaps, x.regulatory_changes,
-                                                                    x.next_steps)), blob))
-    except (ValueError, AIUnavailableException) as e:
-        return {"report_id": str(rep.id), "narrative": f"ditolak/gagal: {e}"}
-    rep.payload = {**rep.payload, "ai_narrative": {**n.model_dump(), "label": "AI_DRAFT", "model": settings.LLM_MODEL_NAME}}
-    audit(db, agent.id, "REPORT_AI_NARRATIVE", "compliance_report", rep.id, after={"by": "AI_AGENT"})
-    return {"report_id": str(rep.id), "narrative": "ok"}
-
-
-STAGES = [("ingest", stage_ingest), ("publish", stage_publish), ("changes", stage_changes),
-          ("classify", stage_classify), ("applicability", stage_applicability), ("obligations", stage_obligations),
-          ("risk_control", stage_risk_control), ("evidence", stage_evidence), ("assessment", stage_assessment),
-          ("findings", stage_findings), ("report", stage_report)]
+STAGES = [("changes", stage_changes), ("classify", stage_classify), ("obligations", stage_obligations),
+          ("evidence", stage_evidence), ("report_narrative", stage_report_narrative)]
 
 
 def start_run(db: Session, trigger: str, user_id=None) -> str:

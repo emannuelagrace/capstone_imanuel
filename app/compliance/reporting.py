@@ -3,19 +3,23 @@
 Laporan: DRAFT (Pejabat Kepatuhan) → PENDING_APPROVAL → ISSUED (Manajer Kepatuhan, ≠ pembangkit)
          → SUPERSEDED (otomatis) | WITHDRAWN (alasan wajib). Laporan terbit imutabel (trigger DB).
 """
+import hashlib
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import Response
 from pydantic import BaseModel
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text, true
 from sqlalchemy.orm import Session
 
 from app.compliance import services
 from app.compliance.common import get_or_404, iso, now, require_text, sid, user_names
 from app.compliance.models import (Assessment, ComplianceReport, Control, Evidence, Finding, Obligation,
                                    ObligationControlMap, OrganisationProfile, RemediationAction)
-from app.platform.governance import audit, record_approval
+from app.compliance.report_export import render
+from app.platform.governance import audit, record_approval, submit_for_approval
+from app.corpus.models import Document
 from app.platform.models import AppUser, Approval
 from app.platform.permissions import allows, ensure_owner, own_only, require
 from app.shared.database import get_db
@@ -30,7 +34,8 @@ R = V.AppRole
 DRAFT_CREATE = require("report_draft", "C")           # Pejabat Kepatuhan
 DRAFT_UPDATE = require("report_draft", "U")
 ISSUE = require("report_issue", "A")                  # Manajer Kepatuhan (titik kendali #6)
-PUBLISHED_STATES = {V.ReportState.ISSUED.value, V.ReportState.SUPERSEDED.value}
+# DRR-13: laporan yang ditarik atau digantikan tetap dapat dibaca, ditandai beserta alasannya
+PUBLISHED_STATES = {V.ReportState.ISSUED.value, V.ReportState.SUPERSEDED.value, V.ReportState.WITHDRAWN.value}
 
 
 def _can_see_report(user: AppUser, r: ComplianceReport) -> bool:
@@ -41,6 +46,7 @@ class ReportIn(BaseModel):
     title: str
     period_start: Optional[date] = None
     period_end: Optional[date] = None
+    document_ids: list[str] = []  # kosong = seluruh peraturan; diisi = laporan khusus peraturan tersebut
 
 
 class DecisionIn(BaseModel):
@@ -55,20 +61,23 @@ class ReasonIn(BaseModel):
 # ---------- dasbor ----------
 @router.get("/dashboard", response_model=ResponseWrapper[dict])
 def dashboard(db: Session = Depends(get_db), user: AppUser = Depends(require("dashboard", "R"))):
-    data = services.dashboard_metrics(db)
-    # DRR-06: pembatasan lingkup dinyatakan di layar (MVP: angka organisasi, ditandai bila peran berlingkup)
-    data["scope_note"] = ("Angka organisasi penuh. Sebagai Pemilik Bisnis/Kontrol, daftar temuan & tindakan Anda "
-                          "dibatasi pada objek milik Anda." if own_only(user, "dashboard", "R") else None)
+    own = own_only(user, "dashboard", "R")
+    data = services.dashboard_metrics(db, services.Scope(db, owner_id=user.id) if own else None)
+    # FR-DBR-001 krit. 4 & DRR-06: Pemilik Bisnis/Kontrol hanya melihat angka objek miliknya, dan itu dinyatakan di layar
+    data["scope_note"] = "Angka hanya mencakup kewajiban, kontrol, temuan, dan tindakan milik Anda." if own else None
     return ResponseWrapper(data=data)
 
 
 # ---------- penyusunan isi laporan (DRR-07) ----------
 def build_report_payload(db: Session, title: str, period_start: Optional[date], period_end: Optional[date],
-                         names: dict) -> dict:
-    services.verify_report_traceability(db)
-    profile = db.scalar(select(OrganisationProfile).limit(1))
+                         names: dict, document_ids: Optional[list[str]] = None) -> dict:
+    scope = services.Scope(db, document_ids=document_ids or None)
+    trace_check = services.verify_report_traceability(db, scope.obs)
+    profile = db.scalar(select(OrganisationProfile).order_by(OrganisationProfile.is_default.desc()).limit(1))
     basis = services.corpus_basis(db)
-    metrics = services.dashboard_metrics(db)
+    metrics = services.dashboard_metrics(db, scope)
+    docs = db.execute(text("SELECT id::text, canonical_number FROM corpus.document WHERE id = ANY(CAST(:d AS uuid[])) ORDER BY 2"),
+                      {"d": document_ids}).all() if document_ids else []
     regs = [dict(r._mapping) for r in db.execute(text("""
         SELECT DISTINCT ON (dv.id) d.canonical_number, d.title_id, d.status, dv.version_number,
                dv.effective_date::text AS effective_date, ad.decision_value, ad.reason_text,
@@ -78,30 +87,42 @@ def build_report_payload(db: Session, title: str, period_start: Optional[date], 
         JOIN corpus.document d ON d.id = dv.document_id
         LEFT JOIN platform.app_user mk ON mk.id = ad.maker_id
         LEFT JOIN platform.app_user ap ON ap.id = ad.approver_id
-        ORDER BY dv.id, ad.created_at DESC""")).all()]
+        WHERE (CAST(:d AS uuid[]) IS NULL OR d.id = ANY(CAST(:d AS uuid[])))
+        ORDER BY dv.id, ad.created_at DESC"""), {"d": document_ids or None}).all()]
     items = db.execute(text("""
         SELECT o.id, o.state, o.plain_language_summary, o.frequency, o.deadline_expression, o.owner_id,
                pv.id AS pv_id, pv.text AS provision_text, p.number_label, d.canonical_number, dv.version_number,
-               
+               d.status AS document_status, d.is_synthetic, o.materiality, o.citation_unit, dv.id AS dv_id,
+               (SELECT count(*) FROM platform.approval ap WHERE ap.object_id = o.id AND ap.outcome = 'APPROVED') AS record_version,
+               (SELECT max(ap.decided_at)::text FROM platform.approval ap WHERE ap.object_id = o.id AND ap.outcome = 'APPROVED') AS approved_at,
+               (SELECT CASE WHEN bool_or(m.coverage = 'FULL') THEN 'FULL' WHEN count(*) > 0 THEN 'PARTIAL' ELSE 'NONE' END
+                  FROM compliance.obligation_control_map m JOIN compliance.control cc ON cc.id = m.control_id
+                 WHERE m.obligation_id = o.id AND m.state <> 'RETIRED' AND cc.review_state = 'APPROVED'
+                   AND cc.lifecycle_state <> 'RETIRED') AS coverage,
                EXISTS (SELECT 1 FROM compliance.obligation_control_map m JOIN compliance.control cc ON cc.id = m.control_id
-        AND cc.review_state = 'APPROVED' WHERE m.obligation_id = o.id) AS has_control
+        AND cc.review_state = 'APPROVED' AND cc.lifecycle_state <> 'RETIRED' AND m.state <> 'RETIRED' WHERE m.obligation_id = o.id) AS has_control
         FROM compliance.obligation o
         JOIN corpus.provision_version pv ON pv.id = o.primary_citation_id
         JOIN corpus.provision p ON p.id = pv.provision_id
         JOIN corpus.document_version dv ON dv.id = pv.document_version_id
         JOIN corpus.document d ON d.id = dv.document_id
-        WHERE o.state = 'ACTIVE' ORDER BY d.canonical_number, p.number_label""")).all()
+        WHERE o.state = 'ACTIVE' AND (CAST(:o AS uuid[]) IS NULL OR o.id = ANY(CAST(:o AS uuid[])))
+        ORDER BY d.canonical_number, p.number_label"""), {"o": scope.obs}).all()
     drill = metrics["drill"]
+    effective = set(drill["effective"])
     inventory = [{
         "obligation_id": str(r.id), "summary": r.plain_language_summary, "owner": names.get(sid(r.owner_id)),
         "frequency": r.frequency, "deadline": r.deadline_expression, "has_control": r.has_control,
-        "coverage": "FULL" if str(r.id) in drill["effective"] else ("PARTIAL" if r.has_control else "NONE"),
+        # cakupan = seberapa penuh kontrol menutup kewajiban (dari pemetaan), terpisah dari efektivitasnya (dari asesmen)
+        "coverage": r.coverage, "effective": str(r.id) in effective, "materiality": r.materiality,
         # DRR-12: kutipan verbatim teks asli berbahasa Indonesia
         "citation": {"provision_version_id": str(r.pv_id), "canonical_number": r.canonical_number,
                      "number_label": r.number_label, "version_number": r.version_number,
+                     "citation_unit": r.citation_unit, "document_status": r.document_status, "is_synthetic": r.is_synthetic,
                      "verbatim": r.provision_text}} for r in items]
     assessments = []
     for a, c in db.execute(select(Assessment, Control).join(Control, Control.id == Assessment.control_id)
+                           .where(Assessment.control_id.in_(scope.ctl) if scope.active else true())
                            .order_by(Assessment.assessed_at.desc())).all():
         ev = db.scalar(text("SELECT count(*) FROM compliance.evidence WHERE control_id=:c AND state='ACCEPTED'"),
                        {"c": c.id}) or 0
@@ -111,11 +132,12 @@ def build_report_payload(db: Session, title: str, period_start: Optional[date], 
                             "assessed_by": names.get(sid(a.assessed_by)), "signed_off_by": names.get(sid(a.signed_off_by)),
                             "accepted_evidence": int(ev), "assessed_at": iso(a.assessed_at)})
     findings = []
-    for f in db.scalars(select(Finding).order_by(Finding.severity, Finding.created_at)):
+    in_scope = or_(Finding.obligation_id.in_(scope.obs), Finding.control_id.in_(scope.ctl)) if scope.active else true()
+    for f in db.scalars(select(Finding).where(in_scope).order_by(Finding.severity, Finding.created_at)):
         acts = db.scalars(select(RemediationAction).where(RemediationAction.finding_id == f.id)).all()
         findings.append({"finding_id": str(f.id), "title": f.title, "severity": f.severity, "state": f.state,
                          "owner": names.get(sid(f.owner_id)), "target_closure_date": iso(f.target_closure_date),
-                         "obligation_id": str(f.obligation_id),
+                         "obligation_id": sid(f.obligation_id), "control_id": sid(f.control_id), "updated_at": iso(f.updated_at),
                          "accepted_gap": f.state == V.FindingState.RISK_ACCEPTED.value,
                          "actions": [{"action_id": str(a.id), "description": a.description, "state": a.state,
                                       "owner": names.get(sid(a.owner_id)), "due_date": iso(a.due_date),
@@ -137,27 +159,40 @@ def build_report_payload(db: Session, title: str, period_start: Optional[date], 
     pending = {
         "obligations": [dict(r._mapping) for r in db.execute(text("""
             SELECT id::text AS obligation_id, state, plain_language_summary AS summary FROM compliance.obligation
-            WHERE state IN ('AI_DRAFT','IN_VALIDATION','PENDING_APPROVAL','REVIEW_REQUIRED')""")).all()],
+            WHERE state IN ('AI_DRAFT','IN_VALIDATION','PENDING_LEGAL','PENDING_APPROVAL','PENDING_EFFECTIVE','REVIEW_REQUIRED')
+              AND (CAST(:o AS uuid[]) IS NULL OR id = ANY(CAST(:o AS uuid[])))"""), {"o": scope.obs}).all()],
+        "applicability": [dict(r._mapping) for r in db.execute(text("""
+            SELECT ad.id::text AS decision_id, ad.state, d.canonical_number, dv.version_number FROM compliance.applicability_decision ad
+            JOIN corpus.document_version dv ON dv.id = ad.target_version_id JOIN corpus.document d ON d.id = dv.document_id
+            WHERE ad.state IN ('IN_ASSESSMENT','PENDING_LEGAL','PENDING_APPROVAL','REVIEW_REQUIRED','REJECTED_TO_MAKER')
+              AND (CAST(:d AS uuid[]) IS NULL OR d.id = ANY(CAST(:d AS uuid[])))"""), {"d": document_ids or None}).all()],
         "assessments": [a for a in assessments if a["state"] != "SIGNED_OFF"],
         "findings_pending_closure": [f for f in findings if f["state"] == "PENDING_CLOSURE_VALIDATION"],
     }
-    referenced = {"obligations": [i["obligation_id"] for i in inventory],
-                  "provision_versions": [i["citation"]["provision_version_id"] for i in inventory],
-                  "assessments": [a["assessment_id"] for a in assessments],
-                  "findings": [f["finding_id"] for f in findings]}
+    # FR-DBR-006: setiap objek dirujuk beserta versinya, sehingga angka laporan dapat direkonstruksi kelak
+    referenced = {
+        "obligations": [{"id": str(r.id), "version": int(r.record_version), "approved_at": r.approved_at} for r in items],
+        "provision_versions": [{"id": str(r.pv_id), "document_version_id": str(r.dv_id), "document": r.canonical_number,
+                                "version": r.version_number} for r in items],
+        "assessments": [{"id": a["assessment_id"], "state": a["state"], "assessed_at": a["assessed_at"]} for a in assessments],
+        "findings": [{"id": f["finding_id"], "state": f["state"], "updated_at": f["updated_at"]} for f in findings],
+        "organisation_profile": {"id": str(profile.id), "version": profile.version} if profile else None}
     return {
         "scope": {"title": title, "as_at": metrics["as_at"], "period_start": iso(period_start),
                   "period_end": iso(period_end),
                   "organisation": profile.organisation_name if profile else None,
-                  "entity_type": profile.entity_type if profile else None, "synthetic_data": True},
+                  "entity_type": profile.entity_type if profile else None, "synthetic_data": True,
+                  "profile_version": profile.version if profile else None, "document_ids": document_ids or [],
+                  "documents": [d[1] for d in docs]},
         "corpus_basis": basis, "applicable_regulations": regs,
         "metrics": {k: v for k, v in metrics.items() if k not in ("drill", "material_gaps", "upcoming_deadlines")},
         "obligation_inventory": inventory,
-        "control_coverage": {"full": len(drill["effective"]), "partial": len(drill["partial_coverage"]),
-                             "none": len(drill["gaps"]), "gaps": metrics["material_gaps"]},
+        "control_coverage": {**{k: sum(1 for i in inventory if i["coverage"] == k.upper()) for k in ("full", "partial", "none")},
+                             "effective": len(effective), "gaps": metrics["material_gaps"]},
         "assessment_results": assessments, "findings": findings, "regulatory_changes": changes,
-        "pending": pending, "traceability_verified": True, "referenced_object_versions": referenced,
-        "disclaimer": services.disclaimer(basis), "disclaimer_version": services.DISCLAIMER_VERSION,
+        "pending": pending, "traceability_verified": trace_check["passed"], "traceability_check": trace_check,
+        "referenced_object_versions": referenced, "disclaimer": services.disclaimer(basis),
+        "disclaimer_en": services.disclaimer_en(basis), "disclaimer_version": services.DISCLAIMER_VERSION,
         # kompatibilitas dengan tampilan lama
         "items": [{"obligation_id": i["obligation_id"], "summary": i["summary"], "has_control": i["has_control"],
                    "citation": i["citation"]} for i in inventory],
@@ -170,7 +205,7 @@ def report_dto(r: ComplianceReport, names: dict, full: bool = False) -> dict:
          "created_at": iso(r.created_at), "submitted_at": iso(r.submitted_at),
          "issued_by": names.get(sid(r.issued_by)), "issued_at": iso(r.issued_at), "return_reason": r.return_reason,
          "withdrawn_reason": r.withdrawn_reason, "withdrawn_at": iso(r.withdrawn_at),
-         "superseded_by": sid(r.superseded_by), "disclaimer_version": r.disclaimer_version}
+         "superseded_by": sid(r.superseded_by), "disclaimer_version": r.disclaimer_version, "scope_key": r.scope_key}
     p = r.payload or {}
     d["payload"] = p if full else {"metrics": p.get("metrics"), "traceability_verified": p.get("traceability_verified"),
                                    "scope": p.get("scope")}
@@ -200,15 +235,36 @@ def get_report(rid: str, db: Session = Depends(get_db), user: AppUser = Depends(
     return ResponseWrapper(data=data)
 
 
+def _scope_key(document_ids: list[str]) -> str:
+    return "ALL" if not document_ids else "DOC-" + hashlib.sha256("|".join(sorted(document_ids)).encode()).hexdigest()[:24]
+
+
+@router.get("/reports/{rid}/export")
+def export_report(rid: str, format: Literal["pdf", "docx", "csv"] = "pdf", lang: Literal["id", "en"] = "id",
+                  db: Session = Depends(get_db), user: AppUser = Depends(require("report_published", "R"))):
+    """Ekspor laporan (PDF, Word, CSV) dalam bahasa Indonesia atau Inggris. Kutipan pasal selalu teks asli Indonesia (DRR-12)."""
+    r = get_or_404(db, ComplianceReport, rid)
+    if not _can_see_report(user, r):
+        raise AppError(403, "FORBIDDEN", "Laporan ini belum diterbitkan")
+    data, media = render(report_dto(r, user_names(db), full=True), format, lang)
+    audit(db, user.id, "REPORT_EXPORTED", "compliance_report", r.id, after={"format": format, "lang": lang})
+    db.commit()
+    return Response(content=data, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="laporan_kepatuhan_{lang}.{format}"'})
+
+
 @router.post("/reports", response_model=ResponseWrapper[dict])
 def create_report(body: ReportIn, db: Session = Depends(get_db), user: AppUser = Depends(DRAFT_CREATE)):
     """FR-DBR-006: Pejabat Kepatuhan membangkitkan draf; gagal bila ada angka/sitasi yang tak dapat ditelusuri."""
     title = require_text(body.title, "title")
     if body.period_start and body.period_end and body.period_start > body.period_end:
         raise AppError(422, "INVALID_PERIOD", "period_start harus sebelum period_end")
-    payload = build_report_payload(db, title, body.period_start, body.period_end, user_names(db))
+    for d in body.document_ids:
+        get_or_404(db, Document, d)
+    payload = build_report_payload(db, title, body.period_start, body.period_end, user_names(db), body.document_ids)
     rep = ComplianceReport(title=title, payload=payload, created_by=user.id, generated_by=user.id,
-                           state=V.ReportState.DRAFT.value, disclaimer_version=services.DISCLAIMER_VERSION)
+                           state=V.ReportState.DRAFT.value, disclaimer_version=services.DISCLAIMER_VERSION,
+                           scope_key=_scope_key(body.document_ids))
     db.add(rep)
     db.flush()
     audit(db, user.id, "REPORT_GENERATED", "compliance_report", rep.id, after={"state": rep.state})
@@ -224,7 +280,7 @@ def regenerate_report(rid: str, db: Session = Depends(get_db), user: AppUser = D
     sc = (rep.payload or {}).get("scope", {})
     rep.payload = build_report_payload(db, rep.title, date.fromisoformat(sc["period_start"]) if sc.get("period_start") else None,
                                        date.fromisoformat(sc["period_end"]) if sc.get("period_end") else None,
-                                       user_names(db))
+                                       user_names(db), sc.get("document_ids"))
     rep.generated_by = user.id
     audit(db, user.id, "REPORT_REGENERATED", "compliance_report", rep.id)
     db.commit()
@@ -236,12 +292,14 @@ def submit_report(rid: str, db: Session = Depends(get_db), user: AppUser = Depen
     rep = get_or_404(db, ComplianceReport, rid)
     if rep.state != V.ReportState.DRAFT.value:
         raise AppError(409, "INVALID_STATE", f"Laporan berstatus {rep.state}, bukan DRAFT")
-    services.verify_report_traceability(db)
+    _recheck(db, rep)
     if "{" in (rep.payload or {}).get("disclaimer", "{") :
         raise AppError(422, "DISCLAIMER_INCOMPLETE", "Nilai korpus pada penafian belum terisi (CGR-20)")
     rep.state, rep.submitted_at, rep.return_reason = V.ReportState.PENDING_APPROVAL.value, now(), None
     audit(db, user.id, "REPORT_SUBMITTED", "compliance_report", rep.id, before={"state": "DRAFT"},
           after={"state": rep.state})
+    submit_for_approval(db, "compliance_report", rep.id, "report_issue", [rep.generated_by or rep.created_by], user.id,
+                        f"Laporan {rep.title}", f"laporan/{rep.id}")
     db.commit()
     return ResponseWrapper(data={"id": str(rep.id), "state": rep.state})
 
@@ -262,8 +320,9 @@ def decide_report(rid: str, body: DecisionIn, db: Session = Depends(get_db), use
                     reason=body.reason, snapshot={"state": rep.state, "title": rep.title,
                                                   "metrics": (rep.payload or {}).get("metrics")})
     if body.outcome == "APPROVED":
-        services.verify_report_traceability(db)
+        _recheck(db, rep)
         for old in db.scalars(select(ComplianceReport).where(ComplianceReport.state == V.ReportState.ISSUED.value,
+                                                             ComplianceReport.scope_key == rep.scope_key,
                                                              ComplianceReport.id != rep.id)):
             old.state, old.superseded_by = V.ReportState.SUPERSEDED.value, rep.id
             audit(db, user.id, "REPORT_SUPERSEDED", "compliance_report", old.id, after={"superseded_by": str(rep.id)})
@@ -286,6 +345,16 @@ def withdraw_report(rid: str, body: ReasonIn, db: Session = Depends(get_db), use
     audit(db, user.id, "REPORT_WITHDRAWN", "compliance_report", rep.id, after={"reason": reason})
     db.commit()
     return ResponseWrapper(data={"id": str(rep.id), "state": rep.state})
+
+
+def _recheck(db: Session, rep: ComplianceReport) -> None:
+    """Ulangi pemeriksaan ketertelusuran untuk kewajiban yang BENAR-BENAR dimuat laporan ini."""
+    inv = (rep.payload or {}).get("obligation_inventory") or []
+    services.verify_report_traceability(db, [i["obligation_id"] for i in inv])
+    withdrawn = db.execute(text("""SELECT count(*) FROM corpus.provision_version pv JOIN corpus.document_version dv ON dv.id = pv.document_version_id
+        WHERE dv.state = 'WITHDRAWN' AND pv.id = ANY(CAST(:p AS uuid[]))"""), {"p": [i["citation"]["provision_version_id"] for i in inv]}).scalar()
+    if withdrawn:
+        raise AppError(409, "VERSION_WITHDRAWN", f"{withdrawn} butir laporan menyitasi versi yang sudah ditarik; bangkitkan ulang laporannya")
 
 
 # ---------- drill-through ----------

@@ -42,6 +42,21 @@ TABLES = {
     "compliance.compliance_report": "Laporan W14; ISSUED imutabel (trigger), penerbit ≠ pembangkit (titik kendali #6).",
     "compliance.legal_position": "Posisi hukum Peninjau Hukum (berversi) atas eskalasi perubahan, keberlakuan, atau kewajiban.",
     "compliance.legal_position_citation": "Pasal yang disitasi posisi hukum, menunjuk versi pasal tertentu (provision_version).",
+    "compliance.applicability_criterion": "Kriteria terkendali yang menghasilkan saran keberlakuan dari atribut profil.",
+    "compliance.assessment_campaign": "Kampanye asesmen: periode, lingkup kontrol yang dibekukan, versi dasar, dan pengesahan; imutabel setelah SIGNED_OFF.",
+    "compliance.control_evidence_map": "Satu bukti untuk beberapa kontrol (n-m).",
+    "compliance.obligation_risk_map": "Satu risiko untuk beberapa kewajiban (n-m).",
+    "compliance.evidence_request": "Permintaan bukti kepada pemilik kontrol beserta tenggat, eskalasi, dan alasan bila tidak tersedia.",
+    "compliance.obligation_occurrence": "Jadwal jatuh tempo per periode; tidak dibuat untuk kewajiban berbasis peristiwa.",
+    "compliance.organisation_profile_version": "Usulan dan versi profil organisasi beserta keputusan Manajer.",
+    "compliance.ownership_history": "Riwayat pemilik kewajiban/kontrol: penetapan, konfirmasi, penolakan, dan persetujuan.",
+    "compliance.uncontrolled_gap": "Keputusan tertulis bahwa sebuah kewajiban belum punya kontrol, tertaut ke temuannya.",
+    "corpus.curated_url": "URL resmi yang disetujui Manajer untuk diperiksa seminggu sekali.",
+    "platform.agent_run": "Putaran asisten AI dan ringkasan hasil tiap tahap.",
+    "platform.copilot_promotion": "Tautan permanen dari jawaban copilot ke draf yang dibuat darinya.",
+    "platform.notification": "Notifikasi dalam aplikasi per pengguna.",
+    "platform.sod_block": "Persetujuan tanpa penyetuju yang sah dan pengalihannya oleh Administrator.",
+    "platform.user_session": "Sesi login: token penyegar (hash), rotasi, dan pencabutan.",
 }
 COLUMNS = {
     "state": "Status siklus hidup (kosakata tertutup, lihat CHECK).",
@@ -86,12 +101,6 @@ def main() -> None:
         WHERE c.contype = 'c' AND n.nspname = ANY(:s) ORDER BY 1, 2"""), {"s": list(SCHEMAS)}).all()
     triggers = db.execute(text("""SELECT event_object_schema||'.'||event_object_table, trigger_name, string_agg(event_manipulation, '/')
         FROM information_schema.triggers WHERE event_object_schema = ANY(:s) GROUP BY 1, 2 ORDER BY 1"""), {"s": list(SCHEMAS)}).all()
-    rowcount = {}
-    for t in TABLES:
-        try:
-            rowcount[t] = db.execute(text(f"SELECT count(*) FROM {t}")).scalar()
-        except Exception:
-            db.rollback()
     fk_map = {(a, b): c for a, b, c in fks}
     by_table = defaultdict(list)
     for s, t, c, typ, nul, default in cols:
@@ -107,9 +116,9 @@ def main() -> None:
            "Jangan disunting manual; jalankan ulang setelah migrasi baru._", "",
            "Konvensi: semua ID UUID v4; waktu `timestamptz` (UTC); tanggal hukum `date`. Kolom berlabel **PK**/**FK** "
            "menunjukkan kunci; FK memakai `ON DELETE RESTRICT` sehingga rantai tidak dapat terputus.", "",
-           "| Tabel | Deskripsi | Baris (DB saat dibangkitkan) |", "|---|---|---|"]
+           "| Tabel | Deskripsi |", "|---|---|"]  # tanpa jumlah baris: hasilnya sama di database mana pun (diperiksa CI)
     for t in by_table:
-        out.append(f"| `{t}` | {TABLES.get(t, '')} | {rowcount.get(t, '-')} |")
+        out.append(f"| `{t}` | {TABLES.get(t, '')} |")
     for t, columns in by_table.items():
         out += ["", f"## `{t}`", "", TABLES.get(t, ""), "", "| Kolom | Tipe | Null | Kunci | Keterangan |", "|---|---|---|---|---|"]
         for c, typ, nul, default in columns:

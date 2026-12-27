@@ -31,11 +31,11 @@ RCIP adalah aplikasi web yang menjaga rantai bukti kepatuhan sebagai relasi basi
 | Produk | Demonstration scenario | `docs/demo_scenario.md` ✅ |
 | Teknis | Source code | repositori ini ✅ |
 | Teknis | Architecture diagram | `docs/architecture.md` (C4 L1–L3 + sekuens) ✅ |
-| Teknis | Database schema | `alembic/versions/001–018`, `docs/erd.md`, `docs/data_dictionary.md` (dibangkitkan) ✅ |
+| Teknis | Database schema | `alembic/versions/001–022`, `docs/erd.md`, `docs/data_dictionary.md` (dibangkitkan) ✅ |
 | Teknis | API documentation | `docs/api.md` + `docs/openapi.json` (dibangkitkan), Swagger `/docs` ✅ |
 | Teknis | AI/model documentation | `docs/ai_model.md` ✅ |
 | Teknis | Synthetic data & data dictionary | `seed/generate.py`, `docs/synthetic_data.md`, `docs/data_dictionary.md` ✅ |
-| Teknis | Automated tests | `tests/` — 183 test, CI `.github/workflows/ci.yml` ✅ |
+| Teknis | Automated tests | `tests/` — 224 test, CI `.github/workflows/ci.yml` ✅ |
 | Teknis | Deployment guide | `docs/deployment_guide.md` ✅ |
 | Bisnis | Functional Requirement Specification | RCIP-FRD-001 (dokumen tim) ✅ |
 | Bisnis | Technical Requirement Specification | RCIP-TRD-001 (dokumen tim) ✅ |
@@ -55,7 +55,7 @@ RCIP adalah aplikasi web yang menjaga rantai bukti kepatuhan sebagai relasi basi
 |---|---|
 | Web-based application | React 18 + FastAPI |
 | Clear user roles | 8 persona (FRD §4), matriks izin di server; multi-peran per akun dengan aturan SoD peran |
-| Authentication & authorization | JWT, PBKDF2, RBAC, lingkup pemilik, rate limit |
+| Authentication & authorization | JWT berumur 30 menit + token penyegar, Argon2id, penguncian akun, RBAC, lingkup pemilik |
 | Configurable workflow | Parameter runtime teraudit (`platform.config`): jendela remediasi, ambang AI, SLA, batas berkas & login |
 | API-first integration | `/api/v1`, OpenAPI, kontrak `citations/resolve` |
 | Data validation | Pydantic + CHECK/FK/trigger DB + `seed.validate` |
@@ -66,7 +66,7 @@ RCIP adalah aplikasi web yang menjaga rantai bukti kepatuhan sebagai relasi basi
 | Error handling | amplop RFC 7807 + `offending`, tanpa kebocoran stack trace |
 | Security controls | lihat checklist |
 | Privacy protection | data sintetis, aturan data AI |
-| Automated testing | 183 test + CI |
+| Automated testing | 224 test + CI |
 | Deployment documentation | `deployment_guide.md` |
 | User manual | `user_manual.md` |
 | Technical documentation | `architecture.md`, `ai_model.md`, `api.md`, `data_dictionary.md` |
@@ -76,12 +76,12 @@ RCIP adalah aplikasi web yang menjaga rantai bukti kepatuhan sebagai relasi basi
 
 | ID | Target | Hasil | Bukti |
 |---|---|---|---|
-| SM-01 | 30–50 dokumen, ≥8 per sumber | 30 (OJK 14, BI 8, JDIH 8) — sintetis | `seed.generate`, Beranda |
+| SM-01 | 30–50 dokumen, ≥8 per sumber | 50 sintetis + 7 resmi; kurasi resmi 30–50 masih harus dilengkapi | `seed.generate`, Beranda |
 | SM-02 | ≥90% batas Pasal benar | segmenter lulus uji unit; belum diuji pada 10 PDF nyata | `test_segmenter_hierarchy` |
 | SM-03 | 100% relasi diketahui tercatat | 1/1 relasi pencabutan di dataset demo | `corpus.relationship` |
 | SM-04 | recall diff ≥95% pada ≥4 rantai | 100% (8/8) pada 5 rantai | `ai_evaluation_report.md` §3 |
 | SM-05 | keputusan keberlakuan lengkap | sitasi ≥1, alasan, pemilik, persetujuan diwajibkan | `test_applicability_maker_checker_and_profile_change` |
-| SM-06 | ≥40 kewajiban tervalidasi | 45 di dataset demo | `seed.validate` |
+| SM-06 | ≥40 kewajiban tervalidasi | ≥100 di dataset demo | `seed.validate` |
 | SM-07 | kewajiban berlaku dipetakan atau ditandai kesenjangan | kesenjangan dihitung & dipindai menjadi temuan | Beranda, `gaps/scan` |
 | SM-08 | ≥10 temuan, ≥3 ditutup, ≥1 dibuka kembali | 15 / 6 / 1 | dataset demo |
 | SM-09 | 100% jawaban copilot bersitasi | 100% | evaluasi §4 |
@@ -93,7 +93,7 @@ RCIP adalah aplikasi web yang menjaga rantai bukti kepatuhan sebagai relasi basi
 
 ### 5. Hasil pengujian
 
-`pytest -q` → **183 passed**, dijalankan pada DB baru hasil migrasi + seed dan pada DB tim yang di-upgrade 015→018 (setelah integrasi peran Administrator, Auditor Internal, Eksekutif, dan Pemilik Kontrol). Alur UI (ekstraksi → validasi → kontrol → bukti → asesmen → sign-off → remediasi → penutupan → laporan, serta reviu perubahan, keberlakuan, penjelasan AI, pembukaan kembali kewajiban, dan konfigurasi admin) diuji di browser selama pengembangan; skrip pengujian UI tidak disimpan di repository, sehingga pengujian otomatis yang dapat diulang ada di level API (`tests/`) dan build TypeScript di CI. `python -m seed.validate` → 15/15 invarian terpenuhi.
+`pytest -q` → **223 passed, 1 dilewati** (tes OCR bila Tesseract tidak ada), dijalankan pada DB baru hasil migrasi + seed dan pada DB tim yang di-upgrade 015→018 (setelah integrasi peran Administrator, Auditor Internal, Eksekutif, dan Pemilik Kontrol). Alur UI (ekstraksi → validasi → kontrol → bukti → asesmen → sign-off → remediasi → penutupan → laporan, serta reviu perubahan, keberlakuan, penjelasan AI, pembukaan kembali kewajiban, dan konfigurasi admin) diuji di browser selama pengembangan; skrip pengujian UI tidak disimpan di repository, sehingga pengujian otomatis yang dapat diulang ada di level API (`tests/`) dan build TypeScript di CI. `python -m seed.validate` → 15/15 invarian terpenuhi.
 
 | Berkas test | Cakupan |
 |---|---|
@@ -116,7 +116,7 @@ RCIP adalah aplikasi web yang menjaga rantai bukti kepatuhan sebagai relasi basi
 
 ```
 app/            API: platform (auth, audit, config), corpus (Group A), compliance (Group B), ai, copilot, shared
-alembic/        migrasi 001 (skema dasar) · 002 (temuan/asesmen/laporan) · 003 (titik 1–2, relasi, taksonomi, config) · 004 (OCR) · 005–008 (metadata dokumen, status akun, pelengkap analis) · 009–010 (posisi hukum) · 011 (URL asal) · 012 (relasi SUPERSEDES) · 013 (detail temuan) · 014 (penyesuaian FRD: tanggal pengambilan, persetujuan tarik versi, pasal terdampak relasi, change set lintas dokumen, nomor kanonik) · 015 (dasar status dokumen & override, FR-RKM-010) · 016 (self-assessment Pemilik Kontrol) · 017 (multi-peran per akun) · 018 (aturan taksonomi)
+alembic/        migrasi 001 (skema dasar) · 002 (temuan/asesmen/laporan) · 003 (titik 1–2, relasi, taksonomi, config) · 004 (OCR) · 005–008 (metadata dokumen, status akun, pelengkap analis) · 009–010 (posisi hukum) · 011 (URL asal) · 012 (relasi SUPERSEDES) · 013 (detail temuan) · 014 (penyesuaian FRD: tanggal pengambilan, persetujuan tarik versi, pasal terdampak relasi, change set lintas dokumen, nomor kanonik) · 015 (dasar status dokumen & override, FR-RKM-010) · 016 (self-assessment Pemilik Kontrol) · 017 (multi-peran per akun) · 018 (aturan taksonomi) · 019–021 (AI & relasi n-m) · 022 (kelengkapan FRD: skema kewajiban, kampanye, permintaan bukti, jadwal, kepemilikan, sesi, notifikasi)
 seed/           seed minimal, generator data sintetis, validator, data dictionary, ground truth
 tests/          test otomatis + tests/ai (dataset evaluasi)
 web/            frontend React (src/pages per halaman, ui.tsx komponen bersama)
@@ -186,9 +186,9 @@ AI Gateway ----> OpenAI (hanya bila OPENAI_API_KEY diisi)
 
 | Lapisan | Teknologi | Lokasi | Catatan |
 |---|---|---|---|
-| Frontend | React 18, TypeScript, Vite 5 | `web/` | Port 5173; Vite meneruskan `/api` ke `localhost:8000` |
+| Frontend | React 18, TypeScript, Vite 6 | `web/` | Port 5173; Vite meneruskan `/api` ke `localhost:8000` |
 | API | Python 3.11, FastAPI, SQLAlchemy 2, Pydantic 2 | `app/`, layanan `api` | Port 8000; REST `/api/v1`, JWT Bearer; Swagger di `/docs` |
-| Database | PostgreSQL 16 | layanan `postgres` (`rcip_postgres`) | Skema `corpus`, `compliance`, `platform`; migrasi Alembic 001–018 |
+| Database | PostgreSQL 16 | layanan `postgres` (`rcip_postgres`) | Skema `corpus`, `compliance`, `platform`; migrasi Alembic 001–022 |
 | Tugas latar | Celery 5 + Redis 7 | layanan `worker`, `redis` | Kirim event outbox tiap 10 detik; aktivasi dokumen jatuh tempo tiap jam |
 | Penyimpanan berkas | Folder lokal `storage/` | volume proyek | MinIO ada di kode tetapi dinonaktifkan di `docker-compose.yml` |
 | OCR | Tesseract (`ind`, `eng`) | image Docker | Membaca PDF hasil pindaian |
@@ -236,9 +236,11 @@ Alur inti dari pasal sampai laporan sudah berjalan lengkap. Yang belum ada sebag
 | Multi-peran per akun | Server dan menu Administrasi | Sebagian besar halaman masih mengikuti peran utama |
 | Deteksi duplikat | Berkas identik ditolak `DUPLICATE_SUSPECTED` | Keputusan Analis dan relasi `REISSUE_OF` (FR-RKM-002, E2.3) |
 | Penyimpanan berkas | Folder lokal `storage/` | MinIO dinonaktifkan; untuk cloud, `app/shared/storage.py` perlu mendukung HTTPS (`secure=False` saat ini) |
-| Akun | Rate limit login | Penguncian akun, ganti password, MFA |
+| Akun | Penguncian, sesi yang dapat dicabut | Ganti password, MFA |
 
-**Belum diimplementasikan (utama)**: pengambilan peraturan otomatis lewat URL terjadwal dan segmentasi Ayat/Huruf; copilot generatif dan ringkasan perubahan oleh AI; kampanye asesmen dan permintaan bukti; notifikasi email/in-app; aksi khusus Legal untuk menolak tafsir draf AI; ekspor laporan PDF/DOCX dari server; `docker-compose.prod.yml` dan uji beban.
+**Ditambahkan pada tahap 4**: pengambilan satu URL terkurasi, unit ayat/huruf/angka, peraturan perubahan, kampanye asesmen, permintaan bukti, jadwal kewajiban, notifikasi dalam aplikasi, ekspor laporan PDF/DOCX/CSV dua bahasa, promosi jawaban copilot, dan compose produksi. Rinciannya di `CHANGELOG_TAHAP4.md`.
+
+**Belum ada (utama)**: korpus resmi 30–50 dokumen, evaluasi dengan LLM, MFA dan ganti password, notifikasi email, UU omnibus, uji beban. Daftar lengkap di `docs/known_limitations_roadmap.md`.
 
 ### 13. Modul kunci dan aturan kerja
 
@@ -251,7 +253,7 @@ Alur inti dari pasal sampai laporan sudah berjalan lengkap. Yang belum ada sebag
 | `app/ai/` | `gateway.py` (satu-satunya pintu AI), templat prompt, `evaluate.py` | Mengaktifkan/mengganti model AI |
 | `app/platform/` | Login & JWT (`auth.py`), RBAC (`permissions.py`), maker-checker (`governance.py`), audit, konfigurasi, pengguna | Hak akses, keamanan |
 | `app/shared/` | `config.py` (.env), `database.py`, `rbac_matrix.py` (sumber tunggal hak akses), `storage.py`, `masking.py`, `vocabularies.py` | Aturan lintas modul |
-| `alembic/versions/` | Migrasi 001–018 | **Setiap** perubahan skema: buat migrasi baru `019_...`, jangan ubah yang lama |
+| `alembic/versions/` | Migrasi 001–022 | **Setiap** perubahan skema: buat migrasi baru `023_...`, jangan ubah yang lama |
 | `web/src/` | `App.tsx` (menu, login), `api.ts`, `ui.tsx` (komponen & akses halaman), `permissions.ts` (salinan matriks RBAC), `pages/*.tsx` | Tampilan |
 
 Aturan kerja:
@@ -292,7 +294,7 @@ Aplikasi belum di-hosting; setiap anggota menjalankannya di laptop sendiri. File
 | Pilihan | Perintah | Hasil |
 |---|---|---|
 | Data minimal | `python -m seed.run` | 8 akun + profil organisasi + korpus tim; data kepatuhan kosong |
-| Dataset demo lengkap | `CORPUS_SYNC_AUTO=false` sebelum `api` pertama kali menyala, lalu `python -m seed.generate --seed 42` dan `python -m seed.validate` | 13 akun, 30 dokumen sintetis, semua status kepatuhan terisi |
+| Dataset demo lengkap | `CORPUS_SYNC_AUTO=false` sebelum `api` pertama kali menyala, lalu `python -m seed.generate --seed 42`, `python -m seed.scale`, dan `python -m seed.validate` | 13 akun, 50 dokumen sintetis, semua status kepatuhan terisi |
 
 Tanpa `CORPUS_SYNC_AUTO=false`, generator tidak membuat data apa pun karena korpus tim sudah terimpor lebih dulu. Menyalakan kembali `CORPUS_SYNC_AUTO=true` setelah generator selesai hanya menambah dokumen nyata dari korpus tim, tanpa duplikasi.
 
@@ -313,7 +315,7 @@ Kode `main` diuji ulang pada instalasi bersih (clone baru, database kosong) pada
 | Migrasi database | `001` → `018_taxonomy_rule` tanpa error |
 | Impor korpus tim saat `api` menyala | 34 dokumen, 38 versi |
 | `seed.run` + login 8 akun lewat API | Berhasil |
-| `pytest -q` | 183 passed |
+| `pytest -q` (tahap 4, 27 Desember 2026) | 223 passed, 1 dilewati |
 | `seed.generate --seed 42` + `seed.validate` (dengan `CORPUS_SYNC_AUTO=false`) | Berhasil; 15/15 invarian terpenuhi |
 | `npm install` + `npm run build` | Berhasil, tanpa error TypeScript (termasuk perbaikan form dokumen) |
 
@@ -335,33 +337,25 @@ Tidak ada database bersama. Database paling lengkap ada di laptop pengembang (da
 | Password demo dan `JWT_SECRET_KEY` bawaan | Mudah ditebak, tertulis di README | Ganti sebelum aplikasi dibuka untuk orang lain |
 | `npm run dev` dan `uvicorn --reload` | Mode pengembangan | Untuk server: build produksi, HTTPS, compose produksi |
 
-Dokumentasi yang masih perlu diperbarui:
-
-- `docs/deployment_guide.md` bagian 2 opsi (b) belum menyebut `CORPUS_SYNC_AUTO=false`; ikuti README bagian 6.
-- `docs/known_limitations_roadmap.md` belum mencatat: duplikat identik langsung ditolak tanpa keputusan Analis/`REISSUE_OF`, dan MinIO dinonaktifkan.
-
 | Prioritas | Pekerjaan berikutnya | Alasan |
 |---|---|---|
 | 1 | Kurasi korpus resmi 30–50 dokumen publik + ground truth nyata | Klaim akurasi saat ini hanya pada data sintetis |
 | 1 | Integrasi LLM + evaluasi ulang dengan dataset dari mentor | Perlu API key/anggaran dari V-TEKI (TRD T-04); kode siap di AI Gateway |
-| 1 | Kampanye asesmen dan permintaan bukti | Melengkapi alur FRD W10–W11 |
 | 1 | Server bersama (kampus/VPS) | Satu database untuk semua anggota dan mentor (TRD T-02) |
-| 2 | Notifikasi otomatis, UI multi-peran penuh, segmentasi Ayat/Huruf | Mengurangi kerja manual |
-| 2 | Penguncian akun, ganti password, MFA | Syarat sebelum dipakai di luar demo |
-| 2 | Keputusan Analis untuk duplikat + `REISSUE_OF` | Melengkapi FR-RKM-002 |
+| 2 | Notifikasi email, UI multi-peran penuh, UU omnibus | Mengurangi kerja manual |
+| 2 | Ganti password, MFA | Syarat sebelum dipakai di luar demo |
 | 2 | Aksi khusus Legal untuk menolak tafsir draf AI | Persona Peninjau Hukum (FRD §4.1.4) |
-| 3 | Ekspor laporan PDF/DOCX dari server, filter tanggal ekspor audit | Kebutuhan auditor |
-| 3 | Kesiapan produksi: compose prod, HTTPS, antivirus, enkripsi at-rest, uji beban | Sebelum deployment nyata |
-| 3 | Copilot generatif + promosi jawaban menjadi draf rekaman | Setelah LLM aktif |
+| 1 | Jalankan compose produksi di server, uji beban, enkripsi at-rest | Sebelum deployment nyata |
+| 3 | Copilot generatif | Setelah LLM aktif |
 
 ### 18. Langkah pertama kelompok penerima
 
 - [ ] Mendapat akses *collaborator* ke repository dan clone branch `main`.
 - [ ] Membuat `.env` dari `.env.example` dengan password database dan `JWT_SECRET_KEY` sendiri (README bagian 3).
 - [ ] Menjalankan `docker compose up -d --build`; `api` berstatus Up dan http://localhost:8000/health menjawab `healthy`.
-- [ ] Mengisi dataset demo lengkap (README bagian 6, Opsi B); `seed.validate` menghasilkan 15/15 invarian terpenuhi.
+- [ ] Mengisi dataset demo lengkap (README bagian 6, Opsi B); `seed.validate` menghasilkan semua invarian terpenuhi.
 - [ ] Menjalankan `npm install` + `npm run dev`, lalu login dengan kedelapan akun.
-- [ ] Menjalankan `docker compose exec api pytest -q` dengan hasil 183 passed.
+- [ ] Menjalankan `docker compose exec api pytest -q` dengan hasil 223 passed.
 - [ ] Menjalankan skenario `docs/demo_scenario.md` sekali dari awal sampai akhir.
 - [ ] Membaca `docs/known_limitations_roadmap.md` dan memilih prioritas pekerjaan berikutnya.
 - [ ] Membuat branch fitur pertama dan pull request kecil untuk memastikan CI hijau.

@@ -59,18 +59,18 @@ _RAW: dict[str, tuple[str, ...]] = {
     "risk":                 ("R",    "CRU",   "R",       "R",   "R",   "R", "R", ""),       # Registri risiko
     "control_library":      ("R",    "CRU",   "R/own",   "R",   "R",   "R", "R", ""),       # Pustaka kontrol
     "control_owner":        ("",     "CRU",   "R",       "",    "RA",  "R", "",  ""),       # Penetapan Control Owner
-    "assessment_campaign":  ("",     "CRU",   "R",       "",    "RA",  "R", "",  ""),       # Kampanye asesmen
+    "assessment_campaign":  ("",     "CRU",   "R",       "R",   "RA",  "R", "R", ""),       # Kampanye asesmen
     "self_assessment":      ("",     "RU",    "CRU/own", "",    "R",   "R", "",  ""),       # Respons self-assessment kontrol
     # ---------------- Halaman 3 ----------------
     "assessment_conclusion": ("",    "CRU",   "",        "R",   "A",   "R", "R", ""),       # Kesimpulan / pengesahan asesmen
     "evidence_request":     ("",     "CRU",   "R",       "",    "R",   "R", "",  ""),       # Permintaan bukti
     "evidence_upload":      ("",     "CR",    "CR/own",  "",    "R",   "R", "",  ""),       # Unggah bukti
     "evidence_access":      ("R",    "R",     "R/own",   "R",   "R",   "R", "",  ""),       # Akses bukti (isi berkas)
-    "finding":              ("",     "CRU",   "R/own",   "",    "RA",  "R", "R", ""),       # Finding
+    "finding":              ("",     "CRU",   "R/own",   "R",   "RA",  "R", "R", ""),       # Finding
     "remediation":          ("",     "CRU",   "RUX/own", "",    "RA",  "R", "R", ""),       # Tindakan remediasi
     "finding_closure":      ("",     "C/propose R", "",  "",    "A",   "R", "",  ""),       # Penutupan Finding
     "finding_reopen":       ("",     "CR",    "",        "",    "X",   "R", "",  ""),       # Membuka kembali Finding
-    "copilot_query":        ("XR",   "XR",    "XR",      "XR",  "XR",  "XR", "XR", "XR"),   # Kueri copilot
+    "copilot_query":        ("XR",   "XR",    "XR",      "XR",  "XR",  "XR", "XR", ""),   # Kueri copilot
     "copilot_promote":      ("CR",   "CR",    "",        "CR",  "R",   "",  "",  ""),       # Promosi keluaran copilot → rekaman
     "dashboard":            ("R",    "R",     "R/own",   "R",   "R",   "R", "R", "R"),      # Dasbor
     "report_draft":         ("",     "CRU",   "",        "R",   "R",   "R", "",  ""),       # Compliance Report — hasilkan draf

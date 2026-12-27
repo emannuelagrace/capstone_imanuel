@@ -25,6 +25,7 @@ class DocumentDetailDTO(BaseModel):
     issuer: str
     title_id: str
     status: str
+    is_synthetic: bool = False
 
 
 class DocumentVersionDetailDTO(BaseModel):
@@ -35,12 +36,23 @@ class DocumentVersionDetailDTO(BaseModel):
     state: str
 
 
+class SourceDTO(BaseModel):
+    category: str
+    name: str
+    origin_url: Optional[str] = None
+    retrieved_at: Optional[str] = None
+
+
 class ResolvedCitationDTO(BaseModel):
     provision_version_id: str
     text: str
     number_label: str
     provision_type: str
     hierarchical_path: str
+    provision_namespace: str = "SUBSTANTIVE"
+    segmentation_confidence: float = 0.0
+    corrected_by_human: bool = False
+    source: Optional[SourceDTO] = None
     document_version: DocumentVersionDetailDTO
     document: DocumentDetailDTO
 

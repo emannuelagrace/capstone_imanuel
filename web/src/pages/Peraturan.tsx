@@ -3,105 +3,22 @@ import { api, openFile } from "../api";
 import { canDo } from "../permissions";
 import type { AsOf, DocDetail } from "../types";
 import type { Ctx } from "../ui";
-import { Empty, PageHead, Status, fmtDate, isWebUrl, useLoad } from "../ui";
+import { DocBadges, Empty, Facts, Form, Note, PageHead, Paged, Panel, PasalText, Status, Submit, Text, Waiting, canSeePage, fmtDate, isWebUrl, plural, useLoad, vocab } from "../ui";
+import { relationText } from "./Regulasi";
 
 type Prov = { provision_version_id: string; number_label: string; path: string; text: string };
-type View = { title: string; note?: string; provs: Prov[] };
-
-// Halaman detail satu peraturan (hanya baca). Mengubah data/tanggal berlaku dilakukan di "Korpus & pasal" (Analis).
+/** One regulation, read-only. Changes are made in Corpus management. */
 export function Peraturan({ ctx, id }: { ctx: Ctx; id?: string }) {
-  const [d] = useLoad<DocDetail | null>(() => id ? api(`/corpus/documents/${id}`) : Promise.resolve(null), [id], ctx.notify);
-  const [view, setView] = useState<View | null>(null);
-  const [asOf, setAsOf] = useState("");
-
-  const openVersion = (vid: string, title: string) =>
-    api<Prov[]>(`/corpus/versions/${vid}/provisions`).then(p => setView({ title, provs: p })).catch(e => ctx.notify("error", e.message));
-
-  // buka otomatis versi terbit terbaru (atau versi terakhir bila belum ada yang terbit)
-  useEffect(() => {
-    setView(null); setAsOf("");
-    if (!d || !d.versions.length) return;
-    const v = [...d.versions].reverse().find(x => x.state === "PUBLISHED") || d.versions[d.versions.length - 1];
-    openVersion(v.id, `Versi ${v.version_number} · berlaku ${fmtDate(v.effective_date)}`);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [d?.id]);
-
-  const showAsOf = () => api<AsOf>(`/corpus/documents/${id}/as-of?as_of=${asOf}`).then(r => {
-    if (!r.version) setView({ title: `Per ${fmtDate(asOf)}`, provs: [], note: r.earliest_effective_date
-      ? `Belum ada versi terbit yang berlaku pada tanggal ini. Versi pertama berlaku sejak ${fmtDate(r.earliest_effective_date)}.`
-      : "Peraturan ini belum memiliki versi terbit." });
-    else setView({ title: `Per ${fmtDate(asOf)} · versi ${r.version.version_number} (berlaku ${fmtDate(r.version.effective_date)})`, provs: r.provisions,
-      note: r.later_version ? `Catatan: ada versi lebih baru yang berlaku sejak ${fmtDate(r.later_version)}.` : undefined });
-  }).catch(e => ctx.notify("error", e.message));
-
-  if (!id) return <Empty>Pilih peraturan dari Katalog.</Empty>;
-  if (!d) return <Empty>Memuat…</Empty>;
-  const groups = d.relations.reduce<Record<string, typeof d.relations>>((acc, r) => { (acc[r.label] ||= []).push(r); return acc; }, {});
-
-  return <>
-    <PageHead crumbs="Pusat Regulasi · Katalog peraturan" title={d.number_display} intro={d.title_id}>
-      <button className="btn" onClick={() => ctx.go("katalog")}>← Kembali ke katalog</button>
-    </PageHead>
-    <div className="cols">
-      <div>
-        <section className="panel">
-          <header><div><h2>Isi peraturan</h2><p>{view?.title || "Belum ada versi"}</p></div></header>
-          <div className="row" style={{ marginBottom: 12 }}>
-            <label className="field" style={{ margin: 0 }}>Berlaku per tanggal<input type="date" value={asOf} onChange={e => setAsOf(e.target.value)} /></label>
-            <button className="btn" disabled={!asOf} onClick={showAsOf} style={{ alignSelf: "flex-end" }}>Tampilkan</button>
-          </div>
-          {view?.note && <div className="notice warn"><span>{view.note}</span></div>}
-          {view?.provs.length ? <ul className="list">{view.provs.map(p => <li key={p.provision_version_id}>
-            <div className="between"><div className="title">{p.number_label}</div>
-              <button className="btn sm ghost" onClick={() => ctx.openCite(p.provision_version_id)}>Sitasi</button></div>
-            <div className="small muted">{p.path}</div>
-            <div className="verbatim" style={{ fontSize: 15 }}>{p.text}</div>
-          </li>)}</ul> : !view?.note && <Empty>Versi ini belum memiliki pasal.</Empty>}
-        </section>
-      </div>
-      <aside>
-        <section className="panel">
-          <header><div><h2>Informasi</h2></div><Status s={d.status} /></header>
-          <dl className="doc-meta">
-            <dt>Jenis</dt><dd>{d.instrument_type}</dd>
-            <dt>Penerbit</dt><dd>{d.issuer}</dd>
-            <dt>Sumber</dt><dd>{d.source?.name || "—"}</dd>
-            <dt>Tahun</dt><dd>{d.year ?? "—"}</dd>
-            <dt>Ditetapkan</dt><dd>{fmtDate(d.enacted_date)}</dd>
-            <dt>Diundangkan</dt><dd>{fmtDate(d.promulgated_date)}</dd>
-            <dt>Lembaran</dt><dd>{d.gazette_ref || "—"}</dd>
-          </dl>
-          {!!d.labels.length && <div className="row" style={{ marginTop: 10, gap: 4 }}>{d.labels.map((l, i) => <span key={i} className={`badge ${l.state === "CONFIRMED" ? "teal" : ""}`} title={l.dimension}>{l.value}</span>)}</div>}
-          {canDo(ctx.me.role, "doc_status", "U") && <button className="btn sm" style={{ marginTop: 12 }} onClick={() => ctx.go("regulasi")}>Ubah data di Korpus & pasal</button>}
-        </section>
-
-        <section className="panel">
-          <h2>Versi</h2>
-          {d.versions.length ? <ul className="list">{d.versions.map(v => <li key={v.id}>
-            <div className="between"><div className="title">Versi {v.version_number}</div><Status s={v.state} /></div>
-            <div className="sub">Berlaku {fmtDate(v.effective_date)} · {v.provision_count} pasal{v.extraction_method === "OCR" ? " · teks via OCR" : ""}</div>
-            <div className="small muted">{isWebUrl(v.origin_url) ? <>URL asal: <a href={v.origin_url!} target="_blank" rel="noreferrer">{v.origin_url}</a></> : "URL asal belum tercatat"}</div>
-            <div className="row" style={{ marginTop: 6 }}>
-              <button className="btn sm" onClick={() => openVersion(v.id, `Versi ${v.version_number} · berlaku ${fmtDate(v.effective_date)}`)}>Lihat pasal</button>
-              {v.has_file && <button className="btn sm" onClick={() => openFile(`/corpus/versions/${v.id}/file`).catch(e => ctx.notify("error", e.message))}>Lihat berkas asli</button>}
-            </div>
-          </li>)}</ul> : <Empty>Belum ada versi.</Empty>}
-        </section>
-
-        <section className="panel">
-          <h2>Relasi dengan peraturan lain</h2>
-          {Object.keys(groups).length ? Object.entries(groups).map(([label, rs]) => <div key={label} style={{ marginBottom: 10 }}>
-            <div className="small muted" style={{ textTransform: "capitalize" }}>{label}</div>
-            <ul className="list">{rs.map(r => <li key={r.id}>
-              <button className="rowlink" onClick={() => ctx.go(`peraturan/${r.other.id}`)}><div className="title">{r.other.canonical_number}</div></button>
-              <div className="sub">{r.other.title_id}</div>
-              {r.state !== "CONFIRMED" && <span className="badge amber" title="Relasi belum dikonfirmasi">usulan</span>}
-              {r.note && <div className="small muted">{r.note}</div>}
-            </li>)}</ul>
-          </div>) : <Empty>Belum ada relasi tercatat. Analis dapat mengusulkannya di halaman Korpus & pasal.</Empty>}
-          {!!d.cited_by.length && <p className="small muted">Dikutip oleh {d.cited_by.length} peraturan lain.</p>}
-        </section>
-      </aside>
-    </div>
-  </>;
+  const [d, reload, err] = useLoad<DocDetail | null>(() => id ? api(`/corpus/documents/${id}`) : Promise.resolve(null), [id], ctx.notify), [view, setView] = useState<{ title: string; note?: string; provs: Prov[] } | null>(null), [asOf, setAsOf] = useState(""), [q, setQ] = useState(""), trail: [string, string][] = canSeePage(ctx.me.role, "katalog") ? [["Regulation library", "katalog"]] : [];
+  const openVersion = (vid: string, title: string) => api<Prov[]>(`/corpus/versions/${vid}/provisions`).then(provs => setView({ title, provs })).catch(e => { setView({ title, provs: [], note: e.message }); });
+  useEffect(() => { setView(null); if (!d) return; const v = [...d.versions].reverse().find(x => x.state === "PUBLISHED") || d.versions[d.versions.length - 1]; if (v) openVersion(v.id, `Version ${v.version_number}, in effect from ${fmtDate(v.effective_date)}`); else setView({ title: "", provs: [] }); }, [d?.id]);
+  const showAsOf = () => api<AsOf>(`/corpus/documents/${id}/as-of?as_of=${asOf}`).then(r => setView(r.version ? { title: `On ${fmtDate(asOf)}: version ${r.version.version_number}, in effect from ${fmtDate(r.version.effective_date)}`, provs: r.provisions, note: r.later_version ? `A newer version is in effect from ${fmtDate(r.later_version)}.` : undefined } : { title: `On ${fmtDate(asOf)}`, provs: [], note: r.earliest_effective_date ? `No published version was in effect on this date. The first one took effect on ${fmtDate(r.earliest_effective_date)}.` : "This regulation has no published version." })).catch(e => ctx.notify("error", e.message));
+  if (!d) return <><PageHead title="Regulation" trail={trail} /><Panel flush>{id ? <Waiting what="regulation" err={err} retry={reload} /> : <Empty>Choose a regulation from the library.</Empty>}</Panel></>;
+  const provs = (view?.provs || []).filter(p => !q.trim() || `${p.number_label} ${p.text}`.toLowerCase().includes(q.trim().toLowerCase()));
+  return <><PageHead title={d.number_display} trail={trail} intro={<><span lang="id">{d.title_id}</span> · <Status s={d.status} /></>}>{canSeePage(ctx.me.role, "perubahan") && d.versions.length > 1 && <button className="btn" onClick={() => ctx.go("perubahan")}>See changes</button>}{canDo(ctx.me.role, "doc_status", "U") && <button className="btn" onClick={() => ctx.go(`regulasi/${d.id}`)}>Manage document</button>}</PageHead><DocBadges d={d as any} />
+    <div className="split"><section className="panel flush"><header><div><h2>Provisions</h2>{view?.title && <p>{view.title}</p>}</div></header><div className="filters"><Text label="Find in this regulation" value={q} onChange={setQ} placeholder="Pasal or word" /></div>{view?.note && <div style={{ padding: "0 24px 16px" }}><Note tone="warn">{view.note}</Note></div>}
+      {!view ? <Waiting what="provisions" /> : <Paged items={provs} size={6} empty={view.provs.length ? "No provision matches." : "There is no text to show."}>{p => <li key={p.provision_version_id}><div className="between"><h3>{p.number_label}</h3><button className="link" onClick={() => ctx.openCite(p.provision_version_id)}>Citation details</button></div><PasalText text={p.text} /></li>}</Paged>}</section>
+      <aside className="stack"><Panel title="Details"><Facts rows={[["Instrument type", vocab(d.instrument_type)], ["Issuer", d.issuer], ["Source", d.source?.name], ["Year", d.year], ["Enacted", d.enacted_date && fmtDate(d.enacted_date)], ["Promulgated", d.promulgated_date && fmtDate(d.promulgated_date)], ["Gazette", d.gazette_ref], ["Labels", d.labels.filter(l => l.state === "CONFIRMED").map(l => l.value).join(", ")]]} /></Panel>
+        <Panel title="Versions"><Form onSubmit={showAsOf}><Text label="Which text applied on" required type="date" value={asOf} onChange={setAsOf} /><div><Submit>Show</Submit></div></Form>{d.versions.length ? <ul className="list">{[...d.versions].reverse().map(v => <li key={v.id}><div className="between"><button className="link" onClick={() => openVersion(v.id, `Version ${v.version_number}, in effect from ${fmtDate(v.effective_date)}`)}>Version {v.version_number}</button><Status s={v.state} /></div><span className="small muted">In effect from {fmtDate(v.effective_date)}, {plural(v.provision_count, "provision")}{v.extraction_method === "OCR" && ", text read by OCR"}</span><span className="row small">{isWebUrl(v.origin_url) && <a href={v.origin_url!} target="_blank" rel="noreferrer">Official page</a>}{v.has_file && <button className="link" onClick={() => openFile(`/corpus/versions/${v.id}/file`).catch(e => ctx.notify("error", e.message))}>Original file</button>}</span></li>)}</ul> : <Empty>There is no version yet.</Empty>}</Panel>
+        <Panel title="Related regulations">{d.relations.length ? <ul className="list">{d.relations.map((r: any) => <li key={r.id}><span>This regulation {relationText(r.relation_type, r.direction === "INCOMING" || r.direction === "in" || r.outgoing === false)} <a href={`#/peraturan/${r.other.id}`}>{r.other.canonical_number}</a></span><span className="small muted" lang="id">{r.other.title_id}</span>{r.state !== "CONFIRMED" && <Status s={r.state} />}</li>)}</ul> : <Empty>No relation is recorded.</Empty>}{!!d.cited_by.length && <p className="small muted">Cited by {plural(d.cited_by.length, "other regulation")}.</p>}</Panel></aside></div></>;
 }

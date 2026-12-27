@@ -2,9 +2,12 @@
   "canonical_number": "UU S-04/2023",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2023-12-27",
   "format": 2,
+  "gazette_ref": null,
   "id": "c5c14eb4-b27b-4d90-9a16-342c3e2b6091",
   "instrument_type": "UU",
+  "is_synthetic": true,
   "issuer": "JDIH Nasional",
   "labels": [
     {
@@ -15,6 +18,8 @@
       "value": "Lembaga jasa keuangan (umum)"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2023-12-29",
   "source": {
     "base_url": "https://peraturan.go.id",
     "category": "PERATURAN_JDIH",
@@ -23,5 +28,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Pengembangan dan Penguatan Sektor Lembaga Jasa Keuangan"
+  "title_id": "Pengembangan dan Penguatan Sektor Lembaga Jasa Keuangan",
+  "unverified_source": false,
+  "year": null
 }

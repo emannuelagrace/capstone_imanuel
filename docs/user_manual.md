@@ -105,3 +105,27 @@ Ajukan pertanyaan; jawaban berupa kutipan pasal bersitasi. Bila korpus tidak mem
 | Digantikan | ada versi/keputusan/laporan yang lebih baru; tetap dapat dibaca |
 | Menunggu Peninjau Hukum | dieskalasi ke Peninjau Hukum; belum dapat diajukan atau dipetakan |
 | Analis sedang melakukan revisi | relasi diminta direvisi oleh Peninjau Hukum; Manajer menunggu |
+
+## Fitur tahap 4
+
+**Notifikasi** (kanan atas, semua peran): tugas, tenggat, eskalasi, dan persetujuan. Klik untuk membuka halamannya.
+
+**Validasi kewajiban** (Pejabat): formulir *Validasi draf* memuat seluruh isian FRD §11.3. Isian wajib yang kosong disebutkan di bawah formulir. Centang *Selalu berlaku tanpa syarat* bila tidak ada kondisi. Materialitas selalu ditentukan manusia. Kewajiban dari peraturan yang belum berlaku berstatus *Menunggu tanggal berlaku* dan aktif sendiri pada harinya.
+
+**Tenggat & kepemilikan**: pemilik *Terima* atau *Tolak* penugasan, Manajer *Setujui*. Pejabat menandai jadwal *Terpenuhi* dengan menunjuk bukti yang sudah diterima. Kewajiban yang tenggatnya tidak dapat dihitung tampil terpisah.
+
+**Permintaan bukti**: Pejabat *Minta bukti*; pemilik *Tanggapi* dengan mengunggah atau *Nyatakan tidak tersedia* (menjadi temuan). Lewat tenggat diteruskan ke Manajer.
+
+**Unggah bukti**: centang pernyataan data sintetis. Jenis, periode, sistem asal, dan masa berlaku dapat diisi. Pengunggah tidak dapat meninjau buktinya sendiri.
+
+**Kampanye asesmen**: *Rencanakan* (pilih kontrol, kewajiban, peraturan, atau tema) → *Mulai* → nilai tiap kontrol di *Risiko & kontrol* → *Ajukan pengesahan* → Manajer *Sahkan*. Setelah disahkan terkunci; informasi baru memakai *Buka siklus*.
+
+**Risiko & kontrol**: tingkat risiko dihitung dari kemungkinan × dampak. Kontrol menjadi aktif setelah pemilik dan jenis buktinya terisi. Pemetaan mencatat cakupan penuh atau sebagian beserta kekurangannya.
+
+**Perubahan regulasi**: *Ambil untuk ditinjau* mencegah dua orang mengerjakan hal yang sama; *Tandai beberapa sebagai redaksional* untuk banyak perubahan sekaligus. Setelah Manajer mengonfirmasi, Pejabat mengisi *Konfirmasi dampak*.
+
+**Profil & kriteria** (Keberlakuan): perubahan profil diusulkan Pejabat dan diputuskan Manajer. Kriteria menentukan saran keberlakuan, bukan keputusannya.
+
+**Laporan**: dapat dibatasi pada peraturan tertentu dan diunduh sebagai PDF, DOCX, atau CSV (Indonesia/Inggris). Laporan yang ditarik tetap terlihat dengan tanda *DITARIK*.
+
+**Administrasi**: bila tidak ada penyetuju yang sah, persetujuan muncul di *Persetujuan yang terblokir pemisahan tugas*; Administrator mengalihkannya kepada pengguna yang memenuhi syarat, tidak menyetujui sendiri.

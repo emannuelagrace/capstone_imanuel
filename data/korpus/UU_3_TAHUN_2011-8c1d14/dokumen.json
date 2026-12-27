@@ -1,0 +1,26 @@
+{
+  "canonical_number": "UU 3 TAHUN 2011",
+  "created_at": "2026-12-15T06:32:48.046992+00:00",
+  "deleted_at": null,
+  "enacted_date": "2011-03-23",
+  "format": 2,
+  "gazette_ref": "LN 2011/39",
+  "id": "bf89e288-73e8-4cc7-a750-a34aa8d18c6f",
+  "instrument_type": "UU",
+  "is_synthetic": false,
+  "issuer": "Presiden Republik Indonesia",
+  "labels": [],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2011-03-23",
+  "source": {
+    "base_url": "https://www.bi.go.id",
+    "category": "BANK_INDONESIA",
+    "issuer_name": "Bank Indonesia",
+    "name": "BANK_INDONESIA",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "TRANSFER DANA",
+  "unverified_source": false,
+  "year": 2011
+}

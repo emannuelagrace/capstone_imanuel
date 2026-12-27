@@ -1,95 +1,40 @@
 import { api } from "../api";
-import { canDo } from "../permissions";
-import type { Doc } from "../types";
+import { GATES } from "../en";
 import type { Ctx } from "../ui";
-import { Empty, ImpactIcon, Sev, Status, fmtDate, fmtTime, useLoad } from "../ui";
+import { Cite, Due, Empty, Note, Nums, PageHead, Panel, Waiting, canSeePageAny, fmtTime, plural, rolesOf, useLoad } from "../ui";
 
+type Gate = { key: string; role: string; route: string; count: number };
+
+/** Work first, then the compliance position. Every figure links to the records behind it (FRD DRR-01). */
 export function Beranda({ ctx }: { ctx: Ctx }) {
-  const [m] = useLoad<any>(() => api("/compliance/dashboard"), [], ctx.notify);
-  const [docs] = useLoad<Doc[]>(() => canDo(ctx.me.role, "document_version", "R") ? api("/corpus/documents") : Promise.resolve([]), [], ctx.notify);
-  if (!m) return <div className="panel">Memuat postur kepatuhan…</div>;
-  const total = m.active_obligations || 0;
-  const full = m.with_effective_control, part = m.partial_coverage, none = m.gaps;
-  const pct = (n: number) => (total ? `${(100 * n) / total}%` : "0%");
-  const sev = m.findings_by_severity || {};
-  const headline = total === 0
-    ? "Belum ada kewajiban aktif. Mulai dengan mengekstrak kewajiban dari pasal yang sudah terbit."
-    : `${full} dari ${total} kewajiban aktif sudah didukung kontrol yang terbukti efektif.`;
-
+  const [m, reload, err] = useLoad<any>(() => api("/compliance/dashboard"), [], ctx.notify);
+  const [gates] = useLoad<Gate[]>(() => api("/agent/inbox"), [], ctx.notify);
+  if (!m) return <Panel flush><Waiting what="compliance position" err={err} retry={reload} /></Panel>;
+  const roles = rolesOf(ctx.me), see = (p: string) => canSeePageAny(roles, p);
+  const total = m.active_obligations || 0, full = m.with_effective_control, part = m.partial_coverage, none = m.gaps, sev = m.findings_by_severity || {}, res = m.latest_signed_results || {}, ob = m.obligations_by_state || {};
+  const todo: [number, string, string, string, string, boolean?][] = [
+    ...(m.overdue_actions && see("temuan") ? [[m.overdue_actions, "Overdue remediation actions", "Remind the owners or agree on an extension.", "temuan", "Open findings", true] as [number, string, string, string, string, boolean]] : []),
+    ...(gates || []).filter(g => g.count && roles.includes(g.role as any) && see(g.key === "review_evidence" ? "permintaan-bukti" : g.route)).map(g => [g.count, GATES[g.key]?.[0] || g.key, "", g.key === "review_evidence" ? "permintaan-bukti" : g.key === "confirm_label" ? "regulasi" : g.route, GATES[g.key]?.[1] || "Open"] as [number, string, string, string, string]),
+    ...(m.review_required && roles.includes("COMPLIANCE_OFFICER") ? [[m.review_required, "Obligations to review again", "The source regulation has changed.", "kewajiban", "Review"] as [number, string, string, string, string]] : []),
+  ];
+  const link = (to: string, text: string) => see(to) ? <a href={`#/${to}`}>{text}</a> : <>{text}</>;
   return <>
-    <section className="lead">
-      <div className="asat">Posisi per {fmtTime(m.as_at)} · draf AI ({m.excluded_ai_draft}) tidak dihitung</div>
-      <h1>{headline}</h1>
-      <p>Skor kepatuhan {m.compliance_score_percent}% ({m.compliance_score.numerator}/{m.compliance_score.denominator}) — {m.compliance_score.basis}.</p>
-      {total > 0 && <>
-        <div className="ratio" role="img" aria-label={`Efektif ${full}, sebagian ${part}, tanpa kontrol ${none}`}>
-          <i className="r-full" style={{ width: pct(full) }} /><i className="r-part" style={{ width: pct(part) }} /><i className="r-none" style={{ width: pct(none) }} />
-        </div>
-        <div className="ratio-legend">
-          <span style={{ ["--c" as any]: "var(--green)" }}>Kontrol efektif {full}</span>
-          <span style={{ ["--c" as any]: "var(--seal)" }}>Ada kontrol, belum terbukti {part}</span>
-          <span style={{ ["--c" as any]: "var(--red)" }}>Tanpa kontrol {none}</span>
-        </div>
-      </>}
-      <div className="facts">
-        <button onClick={() => ctx.go("temuan")}><b>{m.open_findings}</b><span>temuan terbuka</span></button>
-        <button onClick={() => ctx.go("temuan")}><b>{m.overdue_actions}</b><span>tindakan lewat tenggat</span></button>
-        <button onClick={() => ctx.go("asesmen")}><b>{m.assessments_pending_signoff}</b><span>asesmen menunggu sign-off</span></button>
-        <button onClick={() => ctx.go("kewajiban")}><b>{m.review_required}</b><span>kewajiban perlu ditinjau</span></button>
-      </div>
-    </section>
-
-    <div className="cols">
-      <div>
-        <section className="panel">
-          <header><div><h2>Kesenjangan material</h2><p>Kewajiban aktif tanpa kontrol, lengkap dengan sitasi, pemilik, dan usianya.</p></div>
-            <button className="btn sm" onClick={() => ctx.go("kontrol")}>Petakan kontrol</button></header>
-          {m.material_gaps.length ? <ul className="list">{m.material_gaps.map((g: any) => <li key={g.obligation_id} className="impact">
-            <ImpactIcon level={g.age_days > 30 ? "high" : g.age_days > 7 ? "medium" : "low"} />
-            <div><div className="title">{g.summary}</div>
-              <div className="sub">{g.canonical_number} {g.number_label} · pemilik {g.owner || "belum ditetapkan"} · {g.age_days} hari</div></div>
-          </li>)}</ul> : <Empty>Tidak ada kesenjangan: setiap kewajiban aktif sudah memiliki kontrol.</Empty>}
-        </section>
-
-        <section className="panel">
-          <header><div><h2>Pusat data regulasi</h2><p>Korpus terkurasi: {Object.entries(m.corpus_by_source || {}).map(([k, v]) => `${k.replace("_", " ")} ${v}`).join(" · ")}.</p></div>
-            <button className="btn sm" onClick={() => ctx.go("regulasi")}>Buka korpus</button></header>
-          {docs?.length ? <ul className="list">{docs.slice(0, 8).map(d => { const v = d.versions[d.versions.length - 1]; return <li key={d.id}>
-            <button className="rowlink" onClick={() => ctx.go("regulasi")}>
-              <div className="between"><div><div className="title">{d.canonical_number}</div><div className="sub">{d.title_id}</div></div>
-                <div className="row"><Status s={d.status} /><span className="small muted">v{v?.version_number} · {fmtDate(v?.effective_date)}</span></div></div>
-            </button></li>; })}</ul> : <Empty>Korpus masih kosong.</Empty>}
-        </section>
-      </div>
-
-      <aside>
-        <section className="panel">
-          <h2>Tenggat 30 hari</h2>
-          <p className="muted small" style={{ marginTop: 0 }}>Tindakan remediasi, yang lewat tenggat di atas.</p>
-          {m.upcoming_deadlines.length ? <ul className="list">{m.upcoming_deadlines.map((u: any) => <li key={u.action_id}>
-            <button className="rowlink" onClick={() => ctx.go(`temuan/${u.finding_id}`)}>
-              <div className="title">{u.description}</div>
-              <div className="sub" style={u.overdue ? { color: "var(--red)", fontWeight: 600 } : undefined}>{u.overdue ? "Lewat tenggat · " : ""}{fmtDate(u.due_date)} · {u.owner}</div>
-            </button></li>)}</ul> : <Empty>Tidak ada tenggat dalam 30 hari.</Empty>}
-        </section>
-        <section className="panel">
-          <h2>Temuan terbuka per tingkat</h2>
-          <ul className="list">{["CRITICAL", "HIGH", "MEDIUM", "LOW"].map(s => <li key={s} className="between"><Sev s={s} /><b>{sev[s] ?? 0}</b></li>)}
-            <li className="between"><span className="small">Risiko diterima (bukan terselesaikan)</span><b>{m.risk_accepted}</b></li></ul>
-        </section>
-        <section className="panel">
-          <h2>Antrean tata kelola</h2>
-          <ul className="list">
-            <li className="between"><button className="rowlink small" onClick={() => ctx.go("perubahan")}>Perubahan regulasi menunggu reviu analis</button><b>{m.changes_pending_review}</b></li>
-            <li className="between"><button className="rowlink small" onClick={() => ctx.go("perubahan")}>Perubahan menunggu konfirmasi materialitas</button><b>{m.changes_pending_confirmation}</b></li>
-            <li className="between"><span className="small" style={m.changes_over_sla ? { color: "var(--red)" } : undefined}>Perubahan melewati SLA reviu {m.change_review_sla_days} hari</span><b>{m.changes_over_sla}</b></li>
-            <li className="between"><button className="rowlink small" onClick={() => ctx.go("keberlakuan")}>Keputusan keberlakuan menunggu persetujuan/hukum</button><b>{m.applicability_pending}</b></li>
-            <li className="between"><span className="small">Bukti menunggu tinjauan</span><b>{m.evidence_pending_review}</b></li>
-            <li className="between"><span className="small">Kontrol tanpa pemilik</span><b>{m.controls_without_owner}</b></li>
-            <li className="between"><span className="small">Temuan lewat target penutupan</span><b>{m.overdue_findings}</b></li>
-          </ul>
-        </section>
-      </aside>
-    </div>
+    <PageHead title="What needs your attention" intro={`Position as at ${fmtTime(m.as_at)}. AI drafts (${m.excluded_ai_draft}) are not counted.`} />
+    <section className="panel flush">{todo.length ? <ul className="list todo">{todo.map(([n, t, s, r, b, late]) => <li key={t}><span className={`n ${late ? "danger-text" : ""}`}>{n}</span><div className="t"><b>{t}</b>{s && <div className="muted">{s}</div>}</div><button className="btn" onClick={() => ctx.go(r)} aria-label={`${b}: ${t}`}>{b}</button></li>)}</ul>
+      : gates ? <Empty title="Nothing is waiting for you">New tasks appear here and in Notifications.</Empty> : <Waiting what="tasks" />}</section>
+    {total ? <Panel title={`${full} of ${total} active obligations have a control proven effective`} side={see("kewajiban") && <a href="#/kewajiban">All obligations</a>}>
+      <div className="ratio" role="img" aria-label={`${full} proven effective, ${part} not proven yet, ${none} without a control`}><i style={{ flex: full, background: "var(--green)" }} /><i style={{ flex: part, background: "#9db7ec" }} /><i style={{ flex: none, background: "var(--red)" }} /></div>
+      <div className="legend">{([[full, "Control proven effective", "var(--green)"], [part, "Control not proven effective yet", "#9db7ec"], [none, "No control", "var(--red)"]] as [number, string, string][]).map(([n, l, c]) => <div key={l}><i style={{ background: c }} /><span><b>{n}</b><span className="muted">{l}</span></span></div>)}</div>
+      <p className="small muted">Compliance score {m.compliance_score_percent}% ({m.compliance_score.numerator} of {m.compliance_score.denominator}). A control counts as proven when its latest assessment is effective and signed off.</p></Panel>
+      : <Note>There are no active obligations yet. Extract obligations from a published provision to begin.</Note>}
+    <Panel title="Compliance position"><div className="quad">
+      <div><h3>{link("kewajiban", "Obligations")}</h3><Nums rows={[["Active", ob.ACTIVE ?? 0], ["Waiting for approval", ob.PENDING_APPROVAL ?? 0], ["Review required", ob.REVIEW_REQUIRED ?? 0], ["Without an owner", m.obligations_without_owner ?? 0]]} /></div>
+      <div><h3>{link("temuan", "Open findings")}</h3><Nums rows={[["Critical", sev.CRITICAL ?? 0], ["High", sev.HIGH ?? 0], ["Medium", sev.MEDIUM ?? 0], ["Low", sev.LOW ?? 0], ["Risk accepted, not resolved", m.risk_accepted ?? 0]]} /></div>
+      <div><h3>{link("asesmen", "Signed-off assessments")}</h3><Nums rows={[["Effective", res.EFFECTIVE ?? 0], ["Partially effective", res.PARTIALLY_EFFECTIVE ?? 0], ["Ineffective", res.INEFFECTIVE ?? 0], ["Waiting for sign-off", m.assessments_pending_signoff ?? 0]]} /></div>
+      <div><h3>{link("katalog", "Regulations")}</h3><Nums rows={[["In the corpus", Object.values(m.corpus_by_source || {}).reduce((a: number, b: any) => a + b, 0)], ["Changes not assessed", m.changes_pending_review], [`Changes over the ${m.change_review_sla_days}-day limit`, <span className={m.changes_over_sla ? "danger-text" : ""}>{m.changes_over_sla}</span>], ["Changes waiting for Manager", m.changes_pending_confirmation], ["Status unknown", m.corpus_by_status?.UNKNOWN ?? 0]]} /></div></div></Panel>
+    <div className="halves">
+      <Panel title="Next deadlines" side={see("tenggat") && <a href="#/tenggat">All deadlines</a>}>{m.upcoming_deadlines.length ? <ul className="list">{m.upcoming_deadlines.slice(0, 5).map((x: any) => <li key={x.action_id}>{see("temuan") ? <a href={`#/temuan/${x.finding_id}`}>{x.description}</a> : <b>{x.description}</b>}<span><Due date={x.due_date} /> · {x.owner}</span></li>)}</ul> : <Empty>No remediation action is due in the next 30 days.</Empty>}</Panel>
+      <Panel title="Obligations without a control" side={m.material_gaps.length > 5 && <span className="muted">5 of {m.material_gaps.length}</span>}>{m.material_gaps.length ? <ul className="list">{m.material_gaps.slice(0, 5).map((g: any) => <li key={g.obligation_id}>{see("kewajiban") ? <a href={`#/kewajiban/${g.obligation_id}`}>{g.summary}</a> : <b>{g.summary}</b>}
+        <span className="muted">{g.provision_version_id ? <Cite c={g} onOpen={ctx.openCite} /> : `${g.canonical_number} ${g.number_label}`} · {g.owner || "no owner"} · open for {plural(g.age_days, "day")}</span></li>)}</ul> : <Empty>Every active obligation has a control.</Empty>}</Panel></div>
   </>;
 }

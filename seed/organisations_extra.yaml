@@ -1,0 +1,12 @@
+# Profil organisasi tambahan (seluruhnya fiktif). Profil bawaan ada di organisation.yaml.
+# PT Nusantara Pembayaran Digital = organisasi contoh pada slide 18; profil LPBBTI = profil kedua menurut FRD Q-02.
+- organisation_name: "PT Nusantara Pembayaran Digital"
+  entity_type: "PJP"
+  licenses: ["PENYELENGGARA_JASA_PEMBAYARAN_KATEGORI_1"]
+  business_lines: ["E_WALLET", "PAYMENT_GATEWAY", "MERCHANT_ACQUIRING"]
+  attributes: {products: "dompet digital, QRIS", customer_types: "ritel, merchant", channels: "aplikasi seluler", jurisdiction: "Indonesia", technology: "cloud publik"}
+- organisation_name: "PT Pendanaan Gotong Royong"
+  entity_type: "LPBBTI"
+  licenses: ["IZIN_USAHA_LPBBTI"]
+  business_lines: ["PRODUCTIVE_LENDING", "CONSUMER_LENDING"]
+  attributes: {products: "pendanaan bersama berbasis teknologi informasi", customer_types: "pemberi dana, penerima dana", channels: "situs web, aplikasi seluler", jurisdiction: "Indonesia"}

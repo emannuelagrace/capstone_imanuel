@@ -29,17 +29,17 @@ obligation_owner      | -     | CRU | R     | -  | RA | R | -  | -
 risk                  | R     | CRU | R     | R  | R  | R | R  | -
 control_library       | R     | CRU | R     | R  | R  | R | R  | -
 control_owner         | -     | CRU | R     | -  | RA | R | -  | -
-assessment_campaign   | -     | CRU | R     | -  | RA | R | -  | -
+assessment_campaign   | -     | CRU | R     | R  | RA | R | R  | -
 self_assessment       | -     | RU  | CRU   | -  | R  | R | -  | -
 assessment_conclusion | -     | CRU | -     | R  | A  | R | R  | -
 evidence_request      | -     | CRU | R     | -  | R  | R | -  | -
 evidence_upload       | -     | CR  | CR    | -  | R  | R | -  | -
 evidence_access       | R     | R   | R     | R  | R  | R | -  | -
-finding               | -     | CRU | R     | -  | RA | R | R  | -
+finding               | -     | CRU | R     | R  | RA | R | R  | -
 remediation           | -     | CRU | RUX   | -  | RA | R | R  | -
 finding_closure       | -     | CR  | -     | -  | A  | R | -  | -
 finding_reopen        | -     | CR  | -     | -  | X  | R | -  | -
-copilot_query         | XR    | XR  | XR    | XR | XR | XR| XR | XR
+copilot_query         | XR    | XR  | XR    | XR | XR | XR| XR | -
 copilot_promote       | CR    | CR  | -     | CR | R  | - | -  | -
 dashboard             | R     | R   | R     | R  | R  | R | R  | R
 report_draft          | -     | CRU | -     | R  | R  | R | -  | -

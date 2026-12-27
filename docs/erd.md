@@ -6,6 +6,20 @@ Rantai inti: sumber → dokumen → versi → ketentuan → perubahan → keberl
 
 ```mermaid
 erDiagram
+    compliance__applicability_criterion {
+        uuid id PK
+        uuid document_id FK
+        text name
+        text field
+        text operator
+        jsonb values
+        text outcome
+        integer priority
+        boolean is_active
+        uuid citation_provision_version_id FK
+        uuid created_by FK
+        timestamp_with_time_zone created_at
+    }
     compliance__applicability_decision {
         uuid id PK
         uuid target_version_id FK
@@ -34,6 +48,20 @@ erDiagram
         text state
         uuid submitted_by FK
     }
+    compliance__assessment_campaign {
+        uuid id PK
+        text name
+        date period_start
+        date period_end
+        text assessment_type
+        jsonb scope_definition
+        jsonb resolved_control_ids
+        jsonb basis_versions
+        jsonb scope_changes
+        text state
+        integer cycle
+        uuid reopened_from FK
+    }
     compliance__compliance_report {
         uuid id PK
         text title
@@ -54,6 +82,17 @@ erDiagram
         text title
         uuid owner_id FK
         boolean source_changed
+        text origin
+        text review_state
+        uuid reviewed_by FK
+        text description
+        text control_type
+        text automation_level
+        text frequency
+    }
+    compliance__control_evidence_map {
+        uuid control_id PK
+        uuid evidence_id PK
     }
     compliance__control_self_assessment {
         uuid id PK
@@ -77,6 +116,20 @@ erDiagram
         bigint size_bytes
         text state
         uuid reviewed_by FK
+    }
+    compliance__evidence_request {
+        uuid id PK
+        uuid control_id FK
+        uuid campaign_id FK
+        uuid occurrence_id FK
+        text description
+        text expected_type
+        date period_start
+        date period_end
+        uuid owner_id FK
+        date due_date
+        text state
+        text override_reason
     }
     compliance__finding {
         uuid id PK
@@ -123,6 +176,29 @@ erDiagram
     compliance__obligation_control_map {
         uuid obligation_id PK
         uuid control_id PK
+        text coverage
+        text rationale
+        text gap_description
+        text state
+        uuid confirmed_by FK
+        timestamp_with_time_zone confirmed_at
+    }
+    compliance__obligation_occurrence {
+        uuid id PK
+        uuid obligation_id FK
+        date due_date
+        text period_label
+        text status
+        uuid evidence_id FK
+        text note
+        jsonb flags
+        uuid decided_by FK
+        timestamp_with_time_zone decided_at
+        timestamp_with_time_zone created_at
+    }
+    compliance__obligation_risk_map {
+        uuid obligation_id PK
+        uuid risk_id PK
     }
     compliance__organisation_profile {
         uuid id PK
@@ -131,6 +207,36 @@ erDiagram
         jsonb licenses
         jsonb business_lines
         integer version
+        jsonb attributes
+        boolean is_default
+    }
+    compliance__organisation_profile_version {
+        uuid id PK
+        uuid profile_id FK
+        integer version
+        jsonb snapshot
+        text state
+        text justification
+        jsonb changed_fields
+        uuid proposed_by FK
+        timestamp_with_time_zone proposed_at
+        uuid decided_by FK
+        timestamp_with_time_zone decided_at
+        text decision_reason
+    }
+    compliance__ownership_history {
+        uuid id PK
+        text object_type
+        uuid object_id
+        uuid owner_id FK
+        uuid assigned_by FK
+        timestamp_with_time_zone effective_from
+        timestamp_with_time_zone effective_to
+        timestamp_with_time_zone acknowledged_at
+        timestamp_with_time_zone declined_at
+        text decline_reason
+        uuid approved_by FK
+        timestamp_with_time_zone approved_at
     }
     compliance__remediation_action {
         uuid id PK
@@ -151,6 +257,23 @@ erDiagram
         uuid obligation_id FK
         text title
         text severity
+        text origin
+        text description
+        text category
+        text likelihood
+        text impact
+        text residual_rating
+        uuid owner_id FK
+        text state
+    }
+    compliance__uncontrolled_gap {
+        uuid obligation_id PK
+        text rationale
+        uuid owner_id FK
+        date target_date
+        uuid finding_id FK
+        uuid recorded_by FK
+        timestamp_with_time_zone recorded_at
     }
     corpus__change {
         uuid id PK
@@ -174,6 +297,20 @@ erDiagram
         uuid created_by FK
         text trigger_type
         boolean is_cross_document
+        jsonb flags
+    }
+    corpus__curated_url {
+        uuid id PK
+        uuid document_id FK
+        text url
+        text state
+        uuid proposed_by FK
+        timestamp_with_time_zone proposed_at
+        uuid approved_by FK
+        timestamp_with_time_zone approved_at
+        timestamp_with_time_zone last_checked_at
+        text last_result
+        text last_sha256
     }
     corpus__document {
         uuid id PK
@@ -210,6 +347,7 @@ erDiagram
         text provision_type
         text number_label
         text hierarchical_path
+        text namespace
     }
     corpus__provision_version {
         uuid id PK
@@ -283,6 +421,15 @@ erDiagram
         text decision_reason
         jsonb impact
     }
+    platform__agent_run {
+        uuid id PK
+        text trigger
+        text status
+        uuid started_by FK
+        timestamp_with_time_zone started_at
+        timestamp_with_time_zone finished_at
+        jsonb result
+    }
     platform__ai_call_log {
         uuid id PK
         text template_name
@@ -306,6 +453,8 @@ erDiagram
         timestamp_with_time_zone created_at
         boolean is_active
         jsonb roles
+        integer failed_logins
+        timestamp_with_time_zone locked_until
     }
     platform__approval {
         uuid id PK
@@ -331,6 +480,8 @@ erDiagram
         jsonb after_state
         uuid correlation_id
         timestamp_with_time_zone occurred_at
+        text reason
+        integer object_version
     }
     platform__config {
         text key PK
@@ -341,6 +492,15 @@ erDiagram
         text description
         uuid updated_by FK
         timestamp_with_time_zone updated_at
+    }
+    platform__copilot_promotion {
+        uuid id PK
+        uuid interaction_id FK
+        text target_type
+        uuid target_id
+        jsonb missing_fields
+        uuid promoted_by FK
+        timestamp_with_time_zone promoted_at
     }
     platform__copilot_review {
         uuid id PK
@@ -354,6 +514,19 @@ erDiagram
         text corrected_text
         timestamp_with_time_zone reviewed_at
     }
+    platform__notification {
+        uuid id PK
+        uuid user_id FK
+        text kind
+        text title
+        text body
+        text link
+        text object_type
+        uuid object_id
+        text dedupe_key
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone read_at
+    }
     platform__outbox {
         uuid id PK
         text event_type
@@ -362,17 +535,55 @@ erDiagram
         timestamp_with_time_zone occurred_at
         timestamp_with_time_zone delivered_at
         integer attempts
+        jsonb actor
     }
+    platform__sod_block {
+        uuid id PK
+        text object_type
+        uuid object_id
+        text capability
+        jsonb maker_ids
+        text state
+        uuid assigned_checker_id FK
+        uuid resolved_by FK
+        text justification
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone resolved_at
+    }
+    platform__user_session {
+        uuid id PK
+        uuid user_id FK
+        text refresh_hash
+        timestamp_with_time_zone created_at
+        timestamp_with_time_zone last_used_at
+        timestamp_with_time_zone expires_at
+        timestamp_with_time_zone revoked_at
+        text revoke_reason
+        inet ip
+        text user_agent
+    }
+    corpus__provision_version ||--o{ compliance__applicability_criterion : "citation_provision_version_id"
+    corpus__document ||--o{ compliance__applicability_criterion : "document_id"
     compliance__legal_position ||--o{ compliance__applicability_decision : "legal_position_id"
     compliance__organisation_profile ||--o{ compliance__applicability_decision : "profile_id"
     compliance__applicability_decision ||--o{ compliance__applicability_decision : "superseded_by"
     corpus__document_version ||--o{ compliance__applicability_decision : "target_version_id"
+    compliance__assessment_campaign ||--o{ compliance__assessment : "campaign_id"
     compliance__control ||--o{ compliance__assessment : "control_id"
+    compliance__assessment_campaign ||--o{ compliance__assessment_campaign : "reopened_from"
     compliance__compliance_report ||--o{ compliance__compliance_report : "superseded_by"
     compliance__risk ||--o{ compliance__control : "risk_id"
+    compliance__control ||--o{ compliance__control_evidence_map : "control_id"
+    compliance__evidence ||--o{ compliance__control_evidence_map : "evidence_id"
     compliance__control ||--o{ compliance__control_self_assessment : "control_id"
     compliance__control ||--o{ compliance__evidence : "control_id"
     compliance__remediation_action ||--o{ compliance__evidence : "remediation_action_id"
+    compliance__evidence_request ||--o{ compliance__evidence : "request_id"
+    compliance__evidence ||--o{ compliance__evidence : "supersedes_id"
+    compliance__assessment_campaign ||--o{ compliance__evidence_request : "campaign_id"
+    compliance__control ||--o{ compliance__evidence_request : "control_id"
+    compliance__finding ||--o{ compliance__evidence_request : "finding_id"
+    compliance__obligation_occurrence ||--o{ compliance__evidence_request : "occurrence_id"
     compliance__assessment ||--o{ compliance__finding : "assessment_id"
     compliance__control ||--o{ compliance__finding : "control_id"
     compliance__obligation ||--o{ compliance__finding : "obligation_id"
@@ -382,10 +593,18 @@ erDiagram
     compliance__applicability_decision ||--o{ compliance__obligation : "applicability_decision_id"
     compliance__legal_position ||--o{ compliance__obligation : "legal_position_id"
     corpus__provision_version ||--o{ compliance__obligation : "primary_citation_id"
+    compliance__obligation ||--o{ compliance__obligation : "superseded_by"
     compliance__control ||--o{ compliance__obligation_control_map : "control_id"
     compliance__obligation ||--o{ compliance__obligation_control_map : "obligation_id"
+    compliance__evidence ||--o{ compliance__obligation_occurrence : "evidence_id"
+    compliance__obligation ||--o{ compliance__obligation_occurrence : "obligation_id"
+    compliance__obligation ||--o{ compliance__obligation_risk_map : "obligation_id"
+    compliance__risk ||--o{ compliance__obligation_risk_map : "risk_id"
+    compliance__organisation_profile ||--o{ compliance__organisation_profile_version : "profile_id"
     compliance__finding ||--o{ compliance__remediation_action : "finding_id"
     compliance__obligation ||--o{ compliance__risk : "obligation_id"
+    compliance__finding ||--o{ compliance__uncontrolled_gap : "finding_id"
+    compliance__obligation ||--o{ compliance__uncontrolled_gap : "obligation_id"
     corpus__provision_version ||--o{ corpus__change : "base_pv_id"
     corpus__change_set ||--o{ corpus__change : "change_set_id"
     compliance__legal_position ||--o{ corpus__change : "legal_position_id"
@@ -393,6 +612,7 @@ erDiagram
     corpus__provision ||--o{ corpus__change : "provision_id"
     corpus__document_version ||--o{ corpus__change_set : "base_version_id"
     corpus__document_version ||--o{ corpus__change_set : "new_version_id"
+    corpus__document ||--o{ corpus__curated_url : "document_id"
     corpus__regulatory_source ||--o{ corpus__document : "source_id"
     corpus__document ||--o{ corpus__document_version : "document_id"
     corpus__document ||--o{ corpus__provision : "document_id"
@@ -403,6 +623,7 @@ erDiagram
     corpus__document ||--o{ corpus__relationship : "target_document_id"
     corpus__document ||--o{ corpus__taxonomy_label : "document_id"
     corpus__document_version ||--o{ corpus__version_withdrawal : "document_version_id"
+    platform__ai_call_log ||--o{ platform__copilot_promotion : "interaction_id"
     platform__ai_call_log ||--o{ platform__copilot_review : "interaction_id"
 ```
 

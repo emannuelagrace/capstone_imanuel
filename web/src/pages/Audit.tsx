@@ -1,32 +1,28 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, download } from "../api";
 import type { Ctx } from "../ui";
-import { Empty, PageHead, can, fmtTime, useLoad } from "../ui";
+import { Empty, Facts, Note, PageHead, Select, Table, Text, Waiting, can, fmtTime, useLoad, vocab } from "../ui";
+import { Dialog } from "../ui";
 
-const TYPES = ["", "obligation", "finding", "remediation_action", "evidence", "assessment", "compliance_report", "control", "document_version"];
+const SIZE = 200, TYPES = ["auth", "obligation", "applicability_decision", "assessment_campaign", "evidence_request", "change", "relationship", "document", "document_version", "risk", "control", "finding", "remediation_action", "evidence", "assessment", "compliance_report"];
+export const words = (s?: string | null) => s ? vocab(s.toUpperCase()) : "—";
 
 export function Audit({ ctx }: { ctx: Ctx }) {
-  const [f, setF] = useState({ object_type: "", action: "", actor: "" });
-  const [applied, setApplied] = useState(f);
-  const qs = new URLSearchParams(Object.entries(applied).filter(([, v]) => v)).toString();
-  const [rows] = useLoad<any[]>(() => can(ctx.me.role, "audit_read") ? api(`/audit?limit=300&${qs}`) : Promise.resolve([]), [qs], ctx.notify);
-  const [open, setOpen] = useState<number | null>(null);
-  if (!can(ctx.me.role, "audit_read")) return <><PageHead title="Jejak audit" /><Empty>Peran Anda tidak memiliki akses ke jejak audit.</Empty></>;
+  const [f, setF] = useState({ object_type: "", action: "", actor: "", date_from: "", date_to: "" }), [applied, setApplied] = useState(f), [open, setOpen] = useState<any>(null);
+  const qs = new URLSearchParams(Object.entries(applied).filter(([, v]) => v)).toString(), allowed = can(ctx.me.role, "audit_read");
+  const [first, reload, err] = useLoad<any[]>(() => allowed ? api(`/audit?limit=${SIZE}&${qs}`) : Promise.resolve([]), [qs], ctx.notify), [more, setMore] = useState<any[]>([]), [end, setEnd] = useState(false);
+  useEffect(() => { setMore([]); setEnd(false); }, [first]);
+  const rows = first && [...first, ...more], set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v });
+  const older = () => api<any[]>(`/audit?limit=${SIZE}&before_id=${rows![rows!.length - 1].id}&${qs}`).then(x => { setMore([...more, ...x]); setEnd(x.length < SIZE); }).catch(e => ctx.notify("error", e.message));
   const scoped = ["REGULATORY_ANALYST", "COMPLIANCE_OFFICER"].includes(ctx.me.role);
-  return <>
-    <PageHead crumbs="Laporan & Audit" title="Jejak audit" intro="Catatan append-only: setiap transisi menyimpan aktor, waktu, status sebelum dan sesudah. Tidak dapat diubah atau dihapus, bahkan oleh administrator.">
-      <button className="btn" onClick={() => download(`/audit/export?${qs}`, "rcip_audit_trail.csv").catch(e => ctx.notify("error", e.message))}>Ekspor CSV</button>
-    </PageHead>
-    {scoped && <div className="notice ok"><span>Lingkup dibatasi: Anda hanya melihat event yang Anda lakukan sendiri.</span></div>}
-    <section className="panel"><div className="row">
-      <select value={f.object_type} onChange={e => setF({ ...f, object_type: e.target.value })} aria-label="Jenis objek">{TYPES.map(t => <option key={t} value={t}>{t || "Semua objek"}</option>)}</select>
-      <input value={f.action} onChange={e => setF({ ...f, action: e.target.value })} placeholder="Aksi, mis. CLOSED" />
-      <input value={f.actor} onChange={e => setF({ ...f, actor: e.target.value })} placeholder="Username aktor" />
-      <button className="btn primary" onClick={() => setApplied(f)}>Terapkan</button>
-    </div></section>
-    <section className="panel">{rows?.length ? <div className="tablewrap"><table className="data"><thead><tr><th>Waktu</th><th>Aktor</th><th>Aksi</th><th>Objek</th><th>Perubahan</th></tr></thead>
-      <tbody>{rows.map(r => <tr key={r.id} className="clickable" onClick={() => setOpen(open === r.id ? null : r.id)}><td className="small">{fmtTime(r.occurred_at)}</td><td>{r.actor}</td><td><b>{r.action}</b></td>
-        <td className="small">{r.object_type}<div className="muted">{r.object_id?.slice(0, 8)}</div></td>
-        <td className="small">{open === r.id ? <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{JSON.stringify({ sebelum: r.before, sesudah: r.after }, null, 1)}</pre> : r.after ? Object.entries(r.after).slice(0, 2).map(([k, v]) => `${k}: ${String(v).slice(0, 40)}`).join(" · ") : "—"}</td></tr>)}</tbody></table></div> : <Empty>Tidak ada event untuk saringan ini.</Empty>}</section>
+  return <><PageHead title="Audit trail" intro="Who did what, and when. Entries cannot be changed or deleted by anyone, including administrators."><button className="btn" onClick={() => download(`/audit/export?${qs}`, "rcip_audit_trail.csv").then(() => ctx.notify("ok", "The audit trail was downloaded.")).catch(e => ctx.notify("error", e.message))}>Download CSV</button></PageHead>
+    {scoped && <Note>You see only the actions that you performed yourself. Your role limits this list.</Note>}
+    <section className="panel flush"><form className="filters" onSubmit={e => { e.preventDefault(); setApplied(f); }}><Select label="Record type" empty="All records" value={f.object_type} onChange={set("object_type")} options={TYPES.map(t => [t, words(t)])} /><Text label="Action code" value={f.action} onChange={set("action")} placeholder="For example: CLOSED" /><Text label="Username" value={f.actor} onChange={set("actor")} />
+      <Text label="From" type="date" value={f.date_from} onChange={set("date_from")} /><Text label="To" type="date" min={f.date_from || undefined} value={f.date_to} onChange={set("date_to")} /><button className="btn primary">Apply filters</button></form>
+      {rows ? <Table size={12} head={["Action", "By", "Record", "Time"]} empty="No entry matches these filters." rows={rows.map(r => ({ id: r.id, main: words(r.action), sub: r.reason, open: () => setOpen(r), cells: [r.actor_type === "SYSTEM" ? "System" : r.actor, words(r.object_type), fmtTime(r.occurred_at)] }))} /> : <Waiting what="audit trail" err={err} retry={reload} />}
+      {!!rows?.length && !end && rows.length % SIZE === 0 && <div className="pager"><span>The latest {rows.length} entries are loaded.</span><button className="btn" onClick={older}>Load older entries</button></div>}</section>
+    {!allowed && <Empty>Your role does not have access to the audit trail.</Empty>}
+    {open && <Dialog wide title={words(open.action)} onClose={() => setOpen(null)}><Facts rows={[["By", open.actor_type === "SYSTEM" ? "System" : open.actor], ["Time", fmtTime(open.occurred_at)], ["Record", `${words(open.object_type)} ${open.object_id || ""}${open.object_version != null ? `, version ${open.object_version}` : ""}`], ["Reason", open.reason], ["Action code", <span className="mono">{open.action}</span>], ["Network address", open.ip], ["Session", open.session_id], ["Browser", open.user_agent], ["Triggered by event", open.triggering_event_id]]} />
+      <h3>Before</h3><pre className="answer mono">{open.before ? JSON.stringify(open.before, null, 1) : "No earlier value"}</pre><h3>After</h3><pre className="answer mono">{open.after ? JSON.stringify(open.after, null, 1) : "No new value"}</pre></Dialog>}
   </>;
 }

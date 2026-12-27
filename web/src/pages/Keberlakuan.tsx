@@ -2,129 +2,68 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { CitationPicker } from "../CitationPicker";
 import type { Cite } from "../CitationPicker";
+import { suggestionText } from "../en";
 import type { Doc, User } from "../types";
 import type { Ctx } from "../ui";
-import { Empty, Flow, PageHead, Status, can, fmtDate, fmtTime, inDays, useAction, useLoad } from "../ui";
+import { Check, Dialog, Empty, Facts, Flow, Form, LegalNotes, Next, Note, PageHead, Panel, ReasonBox, Select, Status, Submit, Table, Tabs, Text, Waiting, ask, can, fmtDate, fmtTime, inDays, plural, stateLabel, useAction, useLoad, vocab } from "../ui";
 
-const VALUES: [string, string][] = [["APPLICABLE", "Berlaku"], ["PARTIALLY_APPLICABLE", "Berlaku sebagian"], ["NOT_APPLICABLE", "Tidak berlaku"], ["REQUIRES_FURTHER_REVIEW", "Perlu kajian lanjut"]];
-const VL = Object.fromEntries(VALUES);
-const STEPS: [string, string][] = [["IN_ASSESSMENT", "Disusun"], ["PENDING_APPROVAL", "Menunggu persetujuan"], ["APPROVED", "Disetujui"]];
-const STATE_TXT: Record<string, string> = { IN_ASSESSMENT: "Disusun", PENDING_LEGAL: "Menunggu Peninjau Hukum", PENDING_APPROVAL: "Menunggu persetujuan",
-  APPROVED: "Disetujui", REJECTED_TO_MAKER: "Dikembalikan", REVIEW_REQUIRED: "Perlu ditinjau ulang", SUPERSEDED: "Digantikan" };
-const ATTRS: [string, string][] = [["products", "Produk & layanan"], ["customer_types", "Jenis nasabah"], ["transaction_types", "Jenis transaksi"],
-  ["jurisdiction", "Yurisdiksi operasional"], ["channels", "Kanal layanan"], ["technology", "Teknologi"], ["materiality", "Materialitas"]];
-type Prov = { provision_version_id: string; number_label: string; text: string };
+const VALUES = ["APPLICABLE", "PARTIALLY_APPLICABLE", "NOT_APPLICABLE", "REQUIRES_FURTHER_REVIEW"], OPT = VALUES.map(v => [v, stateLabel(v)] as [string, string]), STEPS: [string, string][] = [["IN_ASSESSMENT", "Draft"], ["PENDING_APPROVAL", "Manager approval"], ["APPROVED", "Approved"]];
+const ATTRS: [string, string][] = [["products", "Products and services"], ["customer_types", "Customer types"], ["transaction_types", "Transaction types"], ["jurisdiction", "Jurisdiction"], ["channels", "Service channels"], ["technology", "Technology"], ["materiality", "Size and materiality"]], FIELD: Record<string, string> = { entity_type: "Entity type", licenses: "Licences", business_lines: "Business lines", attributes: "Attributes" };
+type Prov = { provision_version_id: string; number_label: string; text: string }; type Tab = "todo" | "approved" | "all" | "profile" | "rules";
+const IN = { todo: (d: any) => !["APPROVED", "SUPERSEDED"].includes(d.state), approved: (d: any) => d.state === "APPROVED", all: () => true };
 
-export function Keberlakuan({ ctx }: { ctx: Ctx }) {
-  const [rows, reload] = useLoad<any[]>(() => api("/compliance/applicability"), [], ctx.notify);
-  const [filter, setFilter] = useState("AKTIF");
-  const [showNew, setShowNew] = useState(false);
-  const officer = can(ctx.me.role, "applicability_create");
-  const shown = (rows || []).filter(d => filter === "SEMUA" || (filter === "AKTIF" ? d.state !== "SUPERSEDED" : d.state === filter));
-  return <>
-    <PageHead crumbs="Kepatuhan" title="Keberlakuan" intro="Apakah sebuah peraturan mengikat organisasi? Saran aturan hanya titik awal; Pejabat Kepatuhan menyusun keputusan bersitasi, Manajer Kepatuhan menyetujui (titik kendali 2). Ekstraksi kewajiban hanya untuk versi dengan keputusan berlaku yang disetujui.">
-      {officer && <button className="btn primary" onClick={() => setShowNew(!showNew)}>{showNew ? "Batal" : "Susun keputusan"}</button>}
-    </PageHead>
-    <Profile ctx={ctx} onChange={reload} />
-    {showNew && <NewDecision ctx={ctx} onDone={() => { setShowNew(false); reload(); }} />}
-    <div className="tabs">{[["AKTIF", "Aktif"], ["PENDING_APPROVAL", "Menunggu persetujuan"], ["PENDING_LEGAL", "Menunggu hukum"], ["REVIEW_REQUIRED", "Perlu ditinjau"], ["SEMUA", "Semua termasuk digantikan"]].map(([k, l]) =>
-      <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{l}</button>)}</div>
-    {shown.length ? shown.map(d => <DecisionCard key={d.id} d={d} ctx={ctx} onDone={reload} />) : <Empty>Tidak ada keputusan untuk saringan ini.</Empty>}
-  </>;
+export function Keberlakuan({ ctx, selected }: { ctx: Ctx; selected?: string }) {
+  const [rows, reload, err] = useLoad<any[]>(() => api("/compliance/applicability"), [], ctx.notify), [pick, setTab] = useState<Tab | "">(""), [q, setQ] = useState(""), [val, setVal] = useState(""), [add, setAdd] = useState(false), all = rows || [], tab: Tab = pick || (all.some(IN.todo) ? "todo" : "approved");
+  if (selected && rows) { const d = rows.find(x => x.id === selected); return d ? <Decision d={d} ctx={ctx} reload={reload} /> : <><PageHead title="Decision not found" trail={[["Applicability", "keberlakuan"]]} /><Panel><Empty>It may have been replaced by a newer decision.</Empty></Panel></>; }
+  const list = tab === "profile" || tab === "rules" ? [] : all.filter(d => IN[tab](d) && (!val || d.decision_value === val) && (!q.trim() || `${d.document} ${d.title}`.toLowerCase().includes(q.trim().toLowerCase())));
+  return <><PageHead title="Applicability" intro="Whether a regulation binds the organisation, with the reason and the cited provisions. Obligations can only be extracted after an approved decision.">{can(ctx.me.role, "applicability_create") && <button className="btn primary" onClick={() => setAdd(true)}>Prepare decision</button>}</PageHead>
+    {add && <Dialog wide title="Prepare an applicability decision" onClose={() => setAdd(false)}><DecisionForm ctx={ctx} onDone={() => { setAdd(false); reload(); }} /></Dialog>}
+    <section className="panel flush">{!rows ? <Waiting what="decisions" err={err} retry={reload} /> : <><Tabs<Tab> value={tab} onChange={setTab} items={[["todo", "Needs action", all.filter(IN.todo).length], ["approved", "Approved", all.filter(IN.approved).length], ["all", "All, with history", all.length], ["profile", "Organisation profile"], ["rules", "Suggestion rules"]]} />
+      {tab === "profile" ? <Profiles ctx={ctx} onChange={reload} /> : tab === "rules" ? <Rules ctx={ctx} /> : <><div className="filters"><Text label="Search" value={q} onChange={setQ} placeholder="Number or title" /><Select label="Decision" empty="All decisions" value={val} onChange={setVal} options={OPT} /></div>
+        <Table head={["Regulation", "Decision", "Cited provisions", "Status"]} empty={all.length ? "No decision matches this view." : "There are no decisions yet."} rows={list.map(d => ({ id: d.id, main: `${d.document}, version ${d.version_number}`, sub: <span lang="id">{d.title}</span>, open: () => ctx.go(`keberlakuan/${d.id}`), cells: [stateLabel(d.decision_value), d.citations.map((c: any) => c.number_label).join(", ") || "None", <Status s={d.state} />] }))} /></>}</>}</section></>;
 }
 
-function Profile({ ctx, onChange }: { ctx: Ctx; onChange: () => void }) {
-  const [profiles, reload] = useLoad<any[]>(() => api("/compliance/profiles"), [], ctx.notify);
-  const [edit, setEdit] = useState(false), [lic, setLic] = useState(""), [why, setWhy] = useState("");
-  const [attrs, setAttrs] = useState<Record<string, string>>({});
-  const { run, busy } = useAction(ctx.notify, () => { reload(); onChange(); setEdit(false); });
-  const p = profiles?.[0];
-  if (!p) return null;
-  return <section className="panel"><div className="between"><div><h2>{p.organisation_name}</h2>
-     <p className="muted small" style={{ margin: "2px 0 0" }}>Profil v{p.version} · entitas {p.entity_type} · izin: {p.licenses.join(", ")} · lini: {p.business_lines.join(", ")}</p>
-     <p className="muted small">{ATTRS.filter(([k]) => p.attributes?.[k]).map(([k, l]) => `${l}: ${p.attributes[k]}`).join(" · ")}</p></div>
-    {can(ctx.me.role, "profile_update") && <button className="btn sm" onClick={() => { setEdit(!edit); setLic(p.licenses.join(", ")); setAttrs(p.attributes || {}); }}>{edit ? "Batal" : "Ubah profil"}</button>}</div>
-    {edit && <div className="form" style={{ marginTop: 10 }}>
-      <label className="field">Izin (pisahkan dengan koma)<input value={lic} onChange={e => setLic(e.target.value)} /></label>
-      {ATTRS.map(([k, l]) => <label className="field" key={k}>{l}<input value={attrs[k] || ""} onChange={e => setAttrs({ ...attrs, [k]: e.target.value })} /></label>)}
-      <label className="field">Justifikasi<input value={why} onChange={e => setWhy(e.target.value)} /></label>
-      <span className="hint">Keputusan yang disetujui dan bersandar pada atribut yang berubah akan ditandai Perlu ditinjau ulang (E7.1).</span>
-      <div><button className="btn primary" disabled={busy || !why} onClick={() => run(async () => { const r = await api(`/compliance/profiles/${p.id}`, { method: "PUT", body: { licenses: lic.split(",").map(x => x.trim()).filter(Boolean), attributes: attrs, justification: why } }); ctx.notify("ok", `Profil v${r.version}; ${r.flagged_decisions.length} keputusan ditandai untuk ditinjau.`); })}>Simpan profil</button></div>
-    </div>}
-  </section>;
+function Decision({ d, ctx, reload }: { d: any; ctx: Ctx; reload: () => void }) {
+  const [edit, setEdit] = useState(false), [answer, setAnswer] = useState(""), [cites, setCites] = useState<Cite[]>([]), { run, busy } = useAction(ctx.notify, reload), role = ctx.me.role, officer = role === "COMPLIANCE_OFFICER", url = `/compliance/applicability/${d.id}`, a = d.relied_upon_attributes || {}, draft = ["IN_ASSESSMENT", "REJECTED_TO_MAKER"].includes(d.state);
+  return <><PageHead title={d.document} trail={[["Applicability", "keberlakuan"]]} intro={<><span lang="id">{d.title}</span>, version {d.version_number} · <Status s={d.state} /></>} />{STEPS.some(s => s[0] === d.state) && <Flow steps={STEPS} now={d.state} />}{d.return_reason && draft && <Note tone="warn">Returned by the Manager: {d.return_reason}</Note>}<LegalNotes x={d} />
+    {officer && draft && <Next title="Complete and submit this decision"><div className="acts"><button className="btn primary" disabled={busy} onClick={() => run(() => api(`${url}/submit`, { method: "POST" }), "Decision submitted to the Compliance Manager.")}>Submit for approval</button><button className="btn" onClick={() => setEdit(true)}>Edit draft</button><ReasonBox label="Question for the Legal Reviewer" button="Ask for a legal position" busy={busy} onSubmit={question => run(() => api(`${url}/escalate`, { body: { question } }), "Question sent to the Legal Reviewer.")} /></div></Next>}
+    {officer && d.state === "REVIEW_REQUIRED" && <Next title="Review this decision again" text="The regulation or the organisation profile has changed. The decision stays on record until a new one is approved."><div><button className="btn primary" disabled={busy} onClick={() => run(async () => { await api(`${url}/reopen`, { method: "POST" }); ctx.go("keberlakuan"); }, "A new draft was created.")}>Start a new review</button></div></Next>}
+    {role === "LEGAL_REVIEWER" && d.state === "PENDING_LEGAL" && <Next title="Give your legal position"><Form onSubmit={() => cites.length ? run(() => api(`${url}/legal-answer`, { body: { answer, citation_provision_version_ids: cites.map(x => x.id) } }), "Legal position recorded.") : ctx.notify("error", "Cite at least one provision.")}><Text label="Legal position" required rows={4} value={answer} onChange={setAnswer} /><CitationPicker value={cites} onChange={setCites} /><div><Submit busy={busy}>Send position</Submit></div></Form></Next>}
+    {role === "COMPLIANCE_MANAGER" && d.state === "PENDING_APPROVAL" && <Next title="Decide on this applicability" text={d.maker_id === ctx.me.user_id ? "You prepared it, so someone else must approve it." : undefined}>{d.maker_id !== ctx.me.user_id && <div className="acts"><button className="btn primary" disabled={busy} onClick={async () => { if (await ask({ title: "Approve this decision?", body: `${d.document}: ${stateLabel(d.decision_value).toLowerCase()}. It becomes the official record.`, button: "Approve" })) run(() => api(`${url}/decision`, { body: { outcome: "APPROVED", reason: "" } }), "Decision approved."); }}>Approve</button><ReasonBox label="What must be improved?" button="Return" busy={busy} onSubmit={reason => run(() => api(`${url}/decision`, { body: { outcome: "REJECTED", reason } }), "Decision returned to the Compliance Officer.")} /></div>}</Next>}
+    <Panel title="Decision"><Facts rows={[["Decision", <b>{stateLabel(d.decision_value)}</b>], ["Reason", d.reason], ["Cited provisions", d.citations.map((c: any) => <div key={c.provision_version_id}><button className="cite" onClick={() => ctx.openCite(c.provision_version_id)}>{c.canonical_number} {c.number_label}</button></div>)], ["Provisions in scope", d.scope_provision_version_ids?.length ? plural(d.scope_provision_version_ids.length, "provision") : ""], ["Rule suggestion", d.suggested_value && d.suggested_value !== d.decision_value && `${stateLabel(d.suggested_value)}, different from this decision`], ["In effect from", d.operative_from && fmtDate(d.operative_from)], ["Further review", d.review_owner && `${d.review_owner}, by ${fmtDate(d.review_target_date)}`], ["Organisation", d.profile], ["Profile version", d.profile_version], ["Attributes relied on", a.entity_type && [vocab(a.entity_type), ...(a.licenses || []).map(vocab), ...(a.business_lines || []).map(vocab)].join(", ")], ["Prepared by", `${d.maker}, ${fmtTime(d.created_at)}`], ["Approved by", d.approver && `${d.approver}, ${fmtTime(d.decided_at)}`]]} /></Panel>
+    {edit && <Dialog wide title="Edit the draft" onClose={() => setEdit(false)}><DecisionForm ctx={ctx} edit={d} onDone={() => { setEdit(false); reload(); }} /></Dialog>}</>;
 }
 
-function NewDecision({ ctx, onDone }: { ctx: Ctx; onDone: () => void }) {
-  const [docs] = useLoad<Doc[]>(() => api("/corpus/documents"), [], ctx.notify);
-  const [users] = useLoad<User[]>(() => api("/users"), [], ctx.notify);
-  const [docId, setDocId] = useState(""), [provs, setProvs] = useState<Prov[]>([]), [sug, setSug] = useState<any>(null);
-  const [f, setF] = useState({ decision_value: "APPLICABLE", reason: "", cited: [] as string[], scope: [] as string[], review_owner_id: "", review_target_date: inDays(30) });
-  const { run, busy } = useAction(ctx.notify);
-  const doc = docs?.find(d => d.id === docId);
-  const ver = doc?.versions.filter(v => v.state === "PUBLISHED").slice(-1)[0];
-  useEffect(() => {
-    if (!ver) return;
-    api<Prov[]>(`/corpus/versions/${ver.id}/provisions`).then(setProvs).catch(() => setProvs([]));
-    api("/compliance/applicability/suggest", { body: { version_id: ver.id } }).then(r => { setSug(r); setF(x => ({ ...x, decision_value: r.suggested_value, reason: r.reason })); }).catch(() => setSug(null));
-  }, [ver?.id]);
-  const toggle = (k: "cited" | "scope", id: string) => setF(x => ({ ...x, [k]: x[k].includes(id) ? x[k].filter(y => y !== id) : [...x[k], id] }));
-  const submit = () => run(async () => {
-    const r = await api("/compliance/applicability", { body: { version_id: ver!.id, decision_value: f.decision_value, reason: f.reason,
-      cited_provision_version_ids: f.cited, scope_provision_version_ids: f.decision_value === "PARTIALLY_APPLICABLE" ? f.scope : [],
-      review_owner_id: f.decision_value === "REQUIRES_FURTHER_REVIEW" ? f.review_owner_id || null : null,
-      review_target_date: f.decision_value === "REQUIRES_FURTHER_REVIEW" ? f.review_target_date : null } });
-    await api(`/compliance/applicability/${r.id}/submit`, { method: "POST" }); onDone();
-  }, "Keputusan disusun dan diajukan ke Manajer Kepatuhan.");
-  return <section className="panel"><h2>Susun keputusan keberlakuan</h2><div className="form">
-    <label className="field">Peraturan<select value={docId} onChange={e => { setDocId(e.target.value); setF(x => ({ ...x, cited: [], scope: [] })); }}><option value="">Pilih dokumen</option>{(docs || []).map(d => <option key={d.id} value={d.id}>{d.canonical_number} — {d.title_id}</option>)}</select></label>
-    {ver && <p className="small muted" style={{ margin: 0 }}>Versi {ver.version_number}, berlaku {fmtDate(ver.effective_date)}</p>}
-    {sug && <div className="notice ok"><span>Saran aturan: <b>{VL[sug.suggested_value]}</b> — {sug.reason}. Kode alasan: {sug.reason_codes.join(", ") || "-"}. {sug.note}</span></div>}
-    {ver && <>
-      <div className="form-2">
-        <label className="field">Keputusan<select value={f.decision_value} onChange={e => setF({ ...f, decision_value: e.target.value })}>{VALUES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-        <label className="field">Alasan dengan kata-kata Anda<input value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} /></label>
-      </div>
-      <fieldset style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 10 }}><legend className="small"><b>Sitasi pasal</b> (minimal satu){f.decision_value === "PARTIALLY_APPLICABLE" && " · centang kolom kanan untuk pasal yang berlaku"}</legend>
-        {provs.map(p => <div key={p.provision_version_id} className="between small" style={{ padding: "4px 0" }}>
-          <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={f.cited.includes(p.provision_version_id)} onChange={() => toggle("cited", p.provision_version_id)} /><b>{p.number_label}</b> <span className="muted">{p.text.slice(0, 90)}…</span></label>
-          {f.decision_value === "PARTIALLY_APPLICABLE" && <label className="row" style={{ gap: 4 }}><input type="checkbox" checked={f.scope.includes(p.provision_version_id)} onChange={() => toggle("scope", p.provision_version_id)} />berlaku</label>}
-        </div>)}
-      </fieldset>
-      {f.decision_value === "REQUIRES_FURTHER_REVIEW" && <div className="form-2">
-        <label className="field">Pemilik kajian<select value={f.review_owner_id} onChange={e => setF({ ...f, review_owner_id: e.target.value })}><option value="">Pilih</option>{(users || []).filter(u => ["LEGAL_REVIEWER", "COMPLIANCE_OFFICER"].includes(u.role)).map(u => <option key={u.id} value={u.id}>{u.username}</option>)}</select></label>
-        <label className="field">Tanggal target<input type="date" value={f.review_target_date} onChange={e => setF({ ...f, review_target_date: e.target.value })} /></label></div>}
-      <div><button className="btn primary" disabled={busy || !f.reason || !f.cited.length} onClick={submit}>Ajukan ke Manajer Kepatuhan</button></div>
-    </>}
-  </div></section>;
+/** The rule suggestion is only a starting point; the officer writes the reason in their own words (FRD FR-AOM-003). */
+function DecisionForm({ ctx, onDone, edit }: { ctx: Ctx; onDone: () => void; edit?: any }) {
+  const [docs] = useLoad<Doc[]>(() => api("/corpus/documents"), [], ctx.notify), [users] = useLoad<User[]>(() => api("/users"), [], ctx.notify), [profiles] = useLoad<any[]>(() => api("/compliance/profiles"), [], ctx.notify), [profileId, setProfileId] = useState<string>(edit?.profile_id || ""), profile = profileId || profiles?.[0]?.id || "", [docId, setDocId] = useState<string>(edit?.document_id || ""), [provs, setProvs] = useState<Prov[]>([]), [sug, setSug] = useState<any>(null), [miss, setMiss] = useState("");
+  const [f, setF] = useState({ decision_value: edit?.decision_value || "", reason: edit?.reason || "", cited: (edit?.citations || []).map((c: any) => c.provision_version_id) as string[], scope: (edit?.scope_provision_version_ids || []) as string[], review_owner_id: edit?.review_owner_id || "", review_target_date: edit?.review_target_date || inDays(30) }), { run, busy } = useAction(ctx.notify), doc = docs?.find(d => d.id === docId), ver = edit ? doc?.versions.find(v => v.id === edit.version_id) : doc?.versions.filter(v => v.state === "PUBLISHED").slice(-1)[0], partial = f.decision_value === "PARTIALLY_APPLICABLE", further = f.decision_value === "REQUIRES_FURTHER_REVIEW";
+  useEffect(() => { if (!ver || !profile) return; api<Prov[]>(`/corpus/versions/${ver.id}/provisions`).then(setProvs).catch(() => setProvs([])); api("/compliance/applicability/suggest", { body: { version_id: ver.id, profile_id: profile } }).then(setSug).catch(() => setSug(null)); }, [ver?.id, profile]);
+  const toggle = (k: "cited" | "scope", id: string) => { setMiss(""); setF(x => ({ ...x, [k]: x[k].includes(id) ? x[k].filter(y => y !== id) : [...x[k], id] })); };
+  const submit = () => { if (!f.cited.length) return setMiss("Cite at least one provision."); if (partial && !f.scope.length) return setMiss("Choose which provisions apply."); run(async () => { const body = { decision_value: f.decision_value, reason: f.reason, cited_provision_version_ids: f.cited, scope_provision_version_ids: partial ? f.scope : [], review_owner_id: further ? f.review_owner_id : null, review_target_date: further ? f.review_target_date : null }; const r = edit ? await api(`/compliance/applicability/${edit.id}`, { method: "PATCH", body }) : await api("/compliance/applicability", { body: { version_id: ver!.id, profile_id: profile, ...body } }); await api(`/compliance/applicability/${edit?.id || r.id}/submit`, { method: "POST" }); onDone(); }, "Decision submitted to the Compliance Manager."); };
+  return <Form onSubmit={submit}>{(profiles?.length || 0) > 1 && !edit && <Select label="Organisation" empty={null} value={profile} onChange={setProfileId} options={profiles!.map(p => [p.id, p.organisation_name])} />}{!edit && <Select label="Regulation" required value={docId} onChange={id => { setDocId(id); setF(x => ({ ...x, cited: [], scope: [] })); }} options={(docs || []).filter(d => d.versions.some(v => v.state === "PUBLISHED")).map(d => [d.id, `${d.canonical_number}: ${d.title_id}`])} hint={ver ? `Version ${ver.version_number}, in effect from ${fmtDate(ver.effective_date)}` : undefined} />}
+    {sug && <Note><b>Suggested by the rules: {stateLabel(sug.suggested_value)}.</b> {suggestionText(sug.reason_codes || [], sug.reason)} You decide.</Note>}<Select label="Decision" required value={f.decision_value} options={OPT} onChange={decision_value => setF({ ...f, decision_value })} /><Text label="Reason, in your own words" required rows={3} value={f.reason} onChange={reason => setF({ ...f, reason })} />
+    {!!provs.length && <fieldset><legend>Cited provisions</legend><div className="checks">{provs.map(p => <div key={p.provision_version_id}><Check on={f.cited.includes(p.provision_version_id)} onChange={() => toggle("cited", p.provision_version_id)}><b>{p.number_label}</b> <span lang="id">{p.text.slice(0, 140)}…</span></Check>{partial && <div style={{ marginLeft: 34 }}><Check on={f.scope.includes(p.provision_version_id)} onChange={() => toggle("scope", p.provision_version_id)}>This provision applies</Check></div>}</div>)}</div></fieldset>}{miss && <span className="err" role="alert">{miss}</span>}
+    {further && <div className="cols2"><Select label="Who will review it?" required value={f.review_owner_id} onChange={review_owner_id => setF({ ...f, review_owner_id })} options={(users || []).filter(u => ["LEGAL_REVIEWER", "COMPLIANCE_OFFICER"].includes(u.role)).map(u => [u.id, u.username])} /><Text label="By when?" required type="date" min={inDays(1)} value={f.review_target_date} onChange={review_target_date => setF({ ...f, review_target_date })} /></div>}<div><Submit busy={busy}>Submit for approval</Submit></div></Form>;
 }
 
-function DecisionCard({ d, ctx, onDone }: { d: any; ctx: Ctx; onDone: () => void }) {
-  const [txt, setTxt] = useState(""), [cites, setCites] = useState<Cite[]>([]);  const { run, busy } = useAction(ctx.notify, onDone);
-  const role = ctx.me.role;
-  return <section className="panel">
-    <div className="between"><div><div className="title" style={{ fontWeight: 700 }}>{d.document} <span className="muted small">v{d.version_number}</span></div><div className="sub small muted">{d.title}</div></div>
-      <div className="row"><span className={`badge ${d.decision_value === "APPLICABLE" ? "green" : d.decision_value === "NOT_APPLICABLE" ? "" : "amber"}`}>{VL[d.decision_value]}</span><span className="badge">{STATE_TXT[d.state] || d.state}</span></div></div>
-    {STEPS.some(s => s[0] === d.state) && <div style={{ marginTop: 10 }}><Flow steps={STEPS} now={d.state} /></div>}
-    <p style={{ margin: "6px 0" }}>{d.reason}</p>
-    <div className="row small muted">{d.citations.map((c: any) => <button key={c.provision_version_id} className="cite" onClick={() => ctx.openCite(c.provision_version_id)}>{c.canonical_number} {c.number_label}</button>)}
-      <span>Disusun {d.maker} {fmtTime(d.created_at)}</span>{d.approver && <span>Disetujui {d.approver} {fmtTime(d.decided_at)}</span>}
-      {d.suggested_value && d.suggested_value !== d.decision_value && <span className="badge amber">Berbeda dari saran aturan ({VL[d.suggested_value]})</span>}
-      {d.review_owner && <span>Kajian: {d.review_owner}, target {fmtDate(d.review_target_date)}</span>}</div>
-    {d.legal_question && <p className="small" style={{ whiteSpace: "pre-line" }}>Pertanyaan hukum: {d.legal_question}{d.legal_answer && <><br />Posisi hukum{d.legal_position_version ? ` v${d.legal_position_version}` : ""} ({d.legal_reviewer}): {d.legal_answer}</>}</p>}
-    {d.return_reason && d.state === "REJECTED_TO_MAKER" && <p className="small" style={{ color: "var(--red)" }}>Dikembalikan: {d.return_reason}</p>}
-    {role === "COMPLIANCE_OFFICER" && ["IN_ASSESSMENT", "REJECTED_TO_MAKER"].includes(d.state) && <div className="row" style={{ marginTop: 8 }}>
-      <button className="btn primary sm" disabled={busy} onClick={() => run(() => api(`/compliance/applicability/${d.id}/submit`, { method: "POST" }), "Diajukan ke Manajer Kepatuhan.")}>Ajukan persetujuan</button>
-      <input className="grow" value={txt} onChange={e => setTxt(e.target.value)} placeholder="Pertanyaan untuk Peninjau Hukum" />
-      <button className="btn sm" disabled={busy || !txt} onClick={() => run(() => api(`/compliance/applicability/${d.id}/escalate`, { body: { question: txt } }), "Dieskalasi ke Peninjau Hukum.")}>Eskalasi</button></div>}
-    {role === "COMPLIANCE_OFFICER" && d.state === "REVIEW_REQUIRED" && <div style={{ marginTop: 8 }}><button className="btn sm" disabled={busy} onClick={() => run(() => api(`/compliance/applicability/${d.id}/reopen`, { method: "POST" }), "Draf baru dibuat; keputusan lama tetap berlaku sampai draf baru disetujui.")}>Buka kajian ulang</button></div>}
-    {role === "LEGAL_REVIEWER" && d.state === "PENDING_LEGAL" && <div className="decision"><h4>Posisi hukum</h4>
-      <div className="row"><input className="grow" value={txt} onChange={e => setTxt(e.target.value)} placeholder="Posisi hukum" /></div>
-      <CitationPicker value={cites} onChange={setCites} />
-      <div className="row" style={{ marginTop: 8 }}>
-        <button className="btn primary" disabled={busy || !txt.trim() || !cites.length} onClick={() => run(() => api(`/compliance/applicability/${d.id}/legal-answer`, { body: { answer: txt, citation_provision_version_ids: cites.map(x => x.id) } }), "Posisi hukum tercatat.")}>Kirim</button></div></div>}    {role === "COMPLIANCE_MANAGER" && d.state === "PENDING_APPROVAL" && <div className="decision"><h4>Persetujuan keberlakuan (titik kendali 2)</h4>
-      {d.maker_id === ctx.me.user_id && <p className="small" style={{ color: "var(--red)" }}>Anda penyusun keputusan ini sehingga tidak dapat menyetujuinya.</p>}
-      <div className="row"><input className="grow" value={txt} onChange={e => setTxt(e.target.value)} placeholder="Alasan (wajib bila dikembalikan)" />
-        <button className="btn primary" disabled={busy} onClick={() => run(() => api(`/compliance/applicability/${d.id}/decision`, { body: { outcome: "APPROVED", reason: txt } }), "Keputusan disetujui dan menjadi catatan resmi.")}>Setujui</button>
-        <button className="btn danger" disabled={busy || !txt} onClick={() => run(() => api(`/compliance/applicability/${d.id}/decision`, { body: { outcome: "REJECTED", reason: txt } }), "Dikembalikan ke penyusun.")}>Kembalikan</button></div></div>}
-  </section>;
+const show = (v: any): string => Array.isArray(v) ? v.map(vocab).join(", ") || "empty" : v && typeof v === "object" ? ATTRS.filter(([k]) => v[k]).map(([k, l]) => `${l}: ${v[k]}`).join("; ") || "empty" : v ? vocab(v) : "empty", split = (x: string) => x.split(",").map(y => y.trim()).filter(Boolean);
+/** Versions of the profile are never overwritten (FRD FR-AOM-001). */
+function Profiles({ ctx, onChange }: { ctx: Ctx; onChange: () => void }) {
+  const [ps, reload, err] = useLoad<any[]>(() => api("/compliance/profiles"), [], ctx.notify); if (!ps) return <Waiting what="profile" err={err} retry={reload} />;
+  return <ul className="list">{ps.map(p => <Profile key={`${p.id}${p.version}`} p={p} ctx={ctx} onDone={() => { reload(); onChange(); }} />)}</ul>;
+}
+function Profile({ p, ctx, onDone }: { p: any; ctx: Ctx; onDone: () => void }) {
+  const [vs, reload] = useLoad<any[]>(() => api(`/compliance/profiles/${p.id}/versions`), [p.id], ctx.notify), [edit, setEdit] = useState(false), [f, setF] = useState({ entity_type: p.entity_type, licenses: p.licenses.join(", "), business_lines: p.business_lines.join(", "), why: "" }), [attrs, setAttrs] = useState<Record<string, string>>(p.attributes || {}), { run, busy } = useAction(ctx.notify, () => { setEdit(false); reload(); onDone(); }), manager = can(ctx.me.role, "profile_approve"), waiting = vs?.find(v => v.state === "PENDING_APPROVAL");
+  return <li><div className="between"><div><h2>{p.organisation_name}</h2><p className="muted">Profile version {p.version}. Synthetic data for demonstration.</p></div>{can(ctx.me.role, "profile_update") && !p.pending_change && <button className="btn" onClick={() => setEdit(true)}>Propose change</button>}</div><Facts rows={[["Entity type", vocab(p.entity_type)], ["Licences", p.licenses.map(vocab).join(", ")], ["Business lines", p.business_lines.map(vocab).join(", ")], ...ATTRS.map(([k, l]) => [l, p.attributes?.[k]] as [string, string])]} />
+    {waiting && <Next title="A profile change is waiting for approval" text={`Proposed by ${waiting.proposed_by}: ${waiting.justification}`}><Facts rows={waiting.changed_fields.map((k: string) => [FIELD[k] || vocab(k), <><del>{show(p[k])}</del> <ins>{show(waiting.snapshot[k])}</ins></>])} />{manager && (waiting.proposed_by_id === ctx.me.user_id ? <p>You proposed it, so someone else must decide.</p> : <div className="acts"><button className="btn primary" disabled={busy} onClick={async () => { if (await ask({ title: "Approve this profile change?", body: "Decisions that rely on the changed attributes will be marked for review.", button: "Approve" })) run(async () => { const x = await api(`/compliance/profiles/changes/${waiting.id}/decision`, { body: { outcome: "APPROVED" } }); ctx.notify("ok", `Profile updated. ${plural(x.flagged_decisions?.length || 0, "decision")} marked for review.`); }); }}>Approve</button><ReasonBox label="Reason" button="Reject" busy={busy} onSubmit={reason => run(() => api(`/compliance/profiles/changes/${waiting.id}/decision`, { body: { outcome: "REJECTED", reason } }), "Change rejected.")} /></div>)}</Next>}
+    {!!vs?.length && <details><summary>Version history</summary><ul className="list">{vs.map(v => <li key={v.id}><div className="between"><b>Version {v.version}</b><Status s={v.state} /></div><span className="muted">{v.justification} Proposed by {v.proposed_by || "initial data"}, {fmtTime(v.proposed_at)}{v.decided_by && `. Decided by ${v.decided_by}`}{v.decision_reason && `: ${v.decision_reason}`}</span></li>)}</ul></details>}
+    {edit && <Dialog wide title="Propose a profile change" onClose={() => setEdit(false)}><Form onSubmit={() => run(() => api(`/compliance/profiles/${p.id}`, { method: "PUT", body: { entity_type: f.entity_type.trim(), licenses: split(f.licenses), business_lines: split(f.business_lines), attributes: attrs, justification: f.why } }), "Change proposed to the Compliance Manager.")}><Text label="Entity type" required value={f.entity_type} onChange={entity_type => setF({ ...f, entity_type })} hint="Use the code, for example BANK_UMUM" /><Text label="Licences" value={f.licenses} onChange={licenses => setF({ ...f, licenses })} hint="Separate with commas" /><Text label="Business lines" value={f.business_lines} onChange={business_lines => setF({ ...f, business_lines })} hint="Separate with commas" /><div className="cols2">{ATTRS.map(([k, l]) => <Text key={k} label={l} value={attrs[k]} onChange={v => setAttrs({ ...attrs, [k]: v })} />)}</div><Text label="Justification" required value={f.why} onChange={why => setF({ ...f, why })} /><div><Submit busy={busy}>Propose change</Submit></div></Form></Dialog>}</li>;
+}
+
+const OPS: [string, string][] = [["IN", "is one of"], ["NOT_IN", "is not one of"], ["CONTAINS_ANY", "contains any of"], ["EXISTS", "is filled in"]], FIELDS: [string, string][] = [["entity_type", "Entity type"], ["licenses", "Licences"], ["business_lines", "Business lines"], ...ATTRS.map(([k, l]) => [`attributes.${k}`, l] as [string, string])], of = (o: [string, string][], k: string) => o.find(x => x[0] === k)?.[1] || k;
+function Rules({ ctx }: { ctx: Ctx }) {
+  const [rows, reload, err] = useLoad<any[]>(() => api("/compliance/applicability-criteria"), [], ctx.notify), [add, setAdd] = useState(false), [f, setF] = useState({ name: "", field: "entity_type", operator: "IN", values: "", outcome: "APPLICABLE", priority: "100" }), { run, busy } = useAction(ctx.notify, reload), officer = can(ctx.me.role, "applicability_create"); if (!rows) return <Waiting what="rules" err={err} retry={reload} />;
+  return <><div style={{ padding: "16px 24px" }} className="between"><p className="muted">Rules only suggest a decision. A person always decides.</p>{officer && <button className="btn" onClick={() => setAdd(true)}>Add rule</button>}</div><Table head={["Rule", "Suggests", "Order", "Status"]} empty="There are no rules yet." rows={rows.map(c => ({ id: c.id, main: c.name, sub: `${of(FIELDS, c.field)} ${of(OPS, c.operator)} ${c.values.map(vocab).join(", ")}${c.document ? `. Only for ${c.document}` : ""}`, cells: [stateLabel(c.outcome), c.priority, <div className="tight"><Status s={c.is_active ? "ACTIVE" : "DISABLED"} text={c.is_active ? "Active" : "Inactive"} />{officer && <button className="link" disabled={busy} onClick={() => run(() => api(`/compliance/applicability-criteria/${c.id}/toggle`, { method: "POST" }), c.is_active ? "Rule switched off." : "Rule switched on.")}>{c.is_active ? "Switch off" : "Switch on"}</button>}</div>] }))} />
+    {add && <Dialog title="Add a suggestion rule" onClose={() => setAdd(false)}><Form onSubmit={() => run(async () => { await api("/compliance/applicability-criteria", { body: { ...f, priority: Number(f.priority), values: split(f.values) } }); setAdd(false); setF({ ...f, name: "", values: "" }); }, "Rule added.")}><Text label="Name" required value={f.name} onChange={name => setF({ ...f, name })} /><Select label="When" empty={null} value={f.field} options={FIELDS} onChange={field => setF({ ...f, field })} /><Select label="Condition" empty={null} value={f.operator} options={OPS} onChange={operator => setF({ ...f, operator })} />{f.operator !== "EXISTS" && <Text label="Values" required value={f.values} onChange={values => setF({ ...f, values })} hint="Codes separated with commas, for example BANK_UMUM" />}<Select label="Suggest" empty={null} value={f.outcome} options={OPT} onChange={outcome => setF({ ...f, outcome })} /><Text label="Order" required type="number" value={f.priority} onChange={priority => setF({ ...f, priority })} hint="Lower numbers are checked first" /><div><Submit busy={busy}>Add rule</Submit></div></Form></Dialog>}</>;
 }

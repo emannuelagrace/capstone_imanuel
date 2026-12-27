@@ -13,12 +13,13 @@ class SourceCategory(StrEnum):
 
 
 class InstrumentType(StrEnum):
-    POJK = "POJK"
-    PBI = "PBI"
-    PP = "PP"
-    PERPRES = "PERPRES"
-    UU = "UU"
-    PO = "PO"
+    """Kosakata tertutup jenis instrumen (DQ-02). Daftar yang sama dijaga CHECK ck_document_instrument (migrasi 022)."""
+    UU = "UU"; PERPPU = "PERPPU"; PP = "PP"; PERPRES = "PERPRES"; KEPPRES = "KEPPRES"
+    PMK = "PMK"; PERMEN = "PERMEN"
+    POJK = "POJK"; SEOJK = "SEOJK"; PADK = "PADK"; PDK = "PDK"
+    PBI = "PBI"; PADG = "PADG"; SEBI = "SEBI"
+    PO = "PO"; PPATK = "PPATK"; PERDA = "PERDA"; PUTUSAN = "PUTUSAN"
+    OTHER = "OTHER"
     
 INSTRUMENT_PRESETS = {
     "OJK": {
@@ -87,6 +88,66 @@ class ObligationState(StrEnum):
     AI_DRAFT = "AI_DRAFT"; IN_VALIDATION = "IN_VALIDATION"; PENDING_APPROVAL = "PENDING_APPROVAL"
     PENDING_LEGAL = "PENDING_LEGAL"  # FRD Eksibit 33: dieskalasi ke Peninjau Hukum
     ACTIVE = "ACTIVE"; REVIEW_REQUIRED = "REVIEW_REQUIRED"; SUPERSEDED = "SUPERSEDED"; RETIRED = "RETIRED"
+    PENDING_EFFECTIVE = "PENDING_EFFECTIVE"  # disetujui, tetapi peraturan sumbernya belum berlaku (E7.3)
+
+
+# Status kewajiban yang belum divalidasi manusia: tidak boleh dipetakan, dijadikan temuan, atau dihitung (AOR-14)
+UNVALIDATED_OBLIGATION = {"AI_DRAFT", "IN_VALIDATION", "PENDING_LEGAL"}
+
+
+class Frequency(StrEnum):
+    ONE_OFF = "ONE_OFF"; EVENT_DRIVEN = "EVENT_DRIVEN"; DAILY = "DAILY"; MONTHLY = "MONTHLY"
+    QUARTERLY = "QUARTERLY"; SEMI_ANNUAL = "SEMI_ANNUAL"; ANNUAL = "ANNUAL"; CONTINUOUS = "CONTINUOUS"
+
+
+class DeadlineType(StrEnum):
+    ABSOLUTE_DATE = "ABSOLUTE_DATE"; RELATIVE_TO_EVENT = "RELATIVE_TO_EVENT"; PERIODIC = "PERIODIC"; NONE = "NONE"
+
+
+class ObligationCharacter(StrEnum):
+    PELAPORAN = "PELAPORAN"; NOTIFIKASI = "NOTIFIKASI"; TATA_KELOLA = "TATA_KELOLA"
+    KONTROL_OPERASIONAL = "KONTROL_OPERASIONAL"; LARANGAN = "LARANGAN"
+    PENYIMPANAN_REKAMAN = "PENYIMPANAN_REKAMAN"; PENGUNGKAPAN = "PENGUNGKAPAN"; PERIZINAN = "PERIZINAN"
+
+
+class Level(StrEnum):
+    HIGH = "HIGH"; MEDIUM = "MEDIUM"; LOW = "LOW"
+
+
+class RiskCategory(StrEnum):
+    REGULATORY = "REGULATORY"; OPERATIONAL = "OPERATIONAL"; TECHNOLOGY = "TECHNOLOGY"
+    FINANCIAL_CRIME = "FINANCIAL_CRIME"; CONDUCT = "CONDUCT"; DATA_PRIVACY = "DATA_PRIVACY"; REPORTING = "REPORTING"
+
+
+# BR-RCM-001-1: peringkat inheren = matriks kemungkinan × dampak; tidak pernah diisi langsung
+RISK_MATRIX = {("HIGH", "HIGH"): "CRITICAL", ("HIGH", "MEDIUM"): "HIGH", ("MEDIUM", "HIGH"): "HIGH",
+               ("MEDIUM", "MEDIUM"): "MEDIUM", ("HIGH", "LOW"): "MEDIUM", ("LOW", "HIGH"): "MEDIUM",
+               ("MEDIUM", "LOW"): "LOW", ("LOW", "MEDIUM"): "LOW", ("LOW", "LOW"): "LOW"}
+# BR-RCM-003-3: tingkat temuan kesenjangan diturunkan dari materialitas kewajiban
+GAP_SEVERITY = {"HIGH": "HIGH", "MEDIUM": "MEDIUM", "LOW": "LOW", None: "HIGH"}
+
+
+class ControlType(StrEnum):
+    PREVENTIVE = "PREVENTIVE"; DETECTIVE = "DETECTIVE"; CORRECTIVE = "CORRECTIVE"
+
+
+class AutomationLevel(StrEnum):
+    MANUAL = "MANUAL"; SEMI_AUTOMATED = "SEMI_AUTOMATED"; AUTOMATED = "AUTOMATED"
+
+
+class ControlFrequency(StrEnum):
+    EVENT_DRIVEN = "EVENT_DRIVEN"; DAILY = "DAILY"; WEEKLY = "WEEKLY"; MONTHLY = "MONTHLY"
+    QUARTERLY = "QUARTERLY"; SEMI_ANNUAL = "SEMI_ANNUAL"; ANNUAL = "ANNUAL"; CONTINUOUS = "CONTINUOUS"
+
+
+class AssessmentType(StrEnum):
+    DESIGN_ONLY = "DESIGN_ONLY"; OPERATING_EFFECTIVENESS = "OPERATING_EFFECTIVENESS"; BOTH = "BOTH"
+
+
+class CampaignState(StrEnum):
+    PLANNED = "PLANNED"; IN_PROGRESS = "IN_PROGRESS"; UNDER_REVIEW = "UNDER_REVIEW"
+    PENDING_SIGNOFF = "PENDING_SIGNOFF"; SIGNED_OFF = "SIGNED_OFF"; CANCELLED = "CANCELLED"
+
 
 class ControlResult(StrEnum):
     EFFECTIVE = "EFFECTIVE"; PARTIALLY_EFFECTIVE = "PARTIALLY_EFFECTIVE"; INEFFECTIVE = "INEFFECTIVE"

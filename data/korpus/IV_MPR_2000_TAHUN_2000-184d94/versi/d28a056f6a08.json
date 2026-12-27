@@ -1,0 +1,52 @@
+{
+  "effective_date": "2000-08-18",
+  "extraction_method": "TEXT_LAYER",
+  "file": "d28a056f6a08.pdf",
+  "id": "b56a1364-18c9-4783-9c29-19269d61c203",
+  "is_partial": false,
+  "ocr_pages": [],
+  "origin_url": "https://peraturan.go.id/files/TAPMPR_NO_IVMPR2000_2000.PDF",
+  "provisions": [
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 1",
+      "id": "20d26249-d936-4bf1-9a93-dfd2bb19e759",
+      "low_confidence_text": false,
+      "number_label": "Pasal 1",
+      "provision_key": "PASAL-1",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 1,
+      "text": "Rekomendasi Kebijakan Penyelenggaraan Otonomi Daerah disusun sebagai berikut:\nI.\nLatar Belakang\nII.\nPermasalahan\nIII.\nRekomendasi\nIV.\nPenutup"
+    },
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 2",
+      "id": "fe58371d-0747-4a88-89ac-87f7170afda5",
+      "low_confidence_text": false,
+      "number_label": "Pasal 2",
+      "provision_key": "PASAL-2",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 2,
+      "text": "Muatan Rekomendasi sebagaimana tersebut pada Pasal 1 diuraikan dalam sebuah naskah dan menjadi bagian \nyang tidak terpisahkan dari ketetapan ini."
+    },
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 3",
+      "id": "325ae386-3d6a-4632-ba95-20f940979c1c",
+      "low_confidence_text": false,
+      "number_label": "Pasal 3",
+      "provision_key": "PASAL-3",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 3,
+      "text": "Ketetapan ini mulai berlaku pada tanggal ditetapkan."
+    }
+  ],
+  "retrieved_at": "2026-12-27T05:54:32.819937+00:00",
+  "sha256": "d28a056f6a088cd4edc0290aa539cdd4d6a714429329a3c3fdbd4e3fa594e896",
+  "state": "SEGMENTED_DRAFT",
+  "storage_key": "crawl/62b904891b4c401d904d0ddb67e7e9e0.pdf",
+  "updated_at": "2026-12-27T05:54:34.095878+00:00"
+}

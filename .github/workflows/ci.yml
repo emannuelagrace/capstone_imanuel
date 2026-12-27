@@ -1,8 +1,22 @@
-# Gerbang CI (TRD §13.6): migrasi + seed + seluruh test (unit, invarian DB, RBAC/SoD, alur end-to-end,
-# generator data sintetis + evaluasi AI) dan type-check + build frontend.
+# Gerbang CI (TRD §13.6): lint, audit dependensi, pemeriksaan rahasia, migrasi + seed + seluruh test,
+# kesesuaian dokumen yang dibangkitkan, dan type-check + build frontend.
 name: ci
 on: [push, pull_request]
 jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pip-audit -r requirements.txt
+      # .env dan kunci privat tidak boleh pernah ikut ter-commit
+      - name: Tidak ada rahasia di repositori
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$|\.pem$|\.key$'; then echo 'Berkas rahasia ikut ter-commit'; exit 1; fi
+          if git grep -nIE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|sk-[A-Za-z0-9_-]{32,}|AIza[A-Za-z0-9_-]{35}' -- ':!.github/workflows/ci.yml'; then echo 'Pola rahasia ditemukan'; exit 1; fi
   backend:
     runs-on: ubuntu-latest
     services:
@@ -15,6 +29,7 @@ jobs:
           --health-cmd "pg_isready -U rcip -d rcip_db" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: "postgresql+psycopg://rcip:ci-${{ github.run_id }}-${{ github.run_attempt }}@localhost:5432/rcip_db"
+      CORPUS_SYNC_AUTO: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,9 +40,14 @@ jobs:
       # rahasia JWT dibuat acak setiap run CI
       - run: python scripts/gen_secret_key.py | grep -E '^JWT_SECRET_KEY=' >> "$GITHUB_ENV"
       - run: alembic upgrade head
-      - run: python -m seed.run
+      # migrasi terakhir harus dapat dibatalkan lalu diterapkan lagi
+      - run: alembic downgrade -1 && alembic upgrade head
+      - run: python -m seed.generate --seed 42 && python -m seed.scale
       - run: python -m seed.validate
-      - run: pytest -q
+      - run: pytest -q --cov=app --cov-report=term --cov-fail-under=80
+      # permissions.ts, kamus data, dan openapi.json harus sama dengan hasil pembangkitnya
+      - run: python scripts/gen_permissions_ts.py && python -m seed.data_dictionary && python -m app.api_docs
+      - run: git diff --exit-code --ignore-cr-at-eol -- web/src/permissions.ts docs/data_dictionary.md docs/openapi.json
   frontend:
     runs-on: ubuntu-latest
     defaults: {run: {working-directory: web}}
@@ -36,4 +56,5 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: "20"}
       - run: npm ci
+      - run: npm audit --audit-level=high
       - run: npm run build

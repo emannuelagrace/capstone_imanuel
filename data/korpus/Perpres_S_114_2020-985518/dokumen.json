@@ -2,11 +2,16 @@
   "canonical_number": "Perpres S-114/2020",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2023-05-19",
   "format": 2,
+  "gazette_ref": null,
   "id": "3f897142-fe71-4b14-95ce-6a664dc82a1e",
   "instrument_type": "PERPRES",
+  "is_synthetic": true,
   "issuer": "JDIH Nasional",
   "labels": [],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2023-05-21",
   "source": {
     "base_url": "https://peraturan.go.id",
     "category": "PERATURAN_JDIH",
@@ -15,5 +20,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Strategi Nasional Keuangan Inklusif"
+  "title_id": "Strategi Nasional Keuangan Inklusif",
+  "unverified_source": false,
+  "year": null
 }

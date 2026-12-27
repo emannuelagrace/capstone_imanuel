@@ -17,7 +17,7 @@ Target: satu server lokal/universitas + satu lingkungan demo (asumsi A-07). Diuj
 cd /d/CapStone/rcip_new           # folder hasil ekstrak
 cp .env.example .env              # isi JWT_SECRET_KEY acak ≥ 32 karakter untuk server bersama
 docker compose up -d --build
-docker compose exec api alembic upgrade head      # migrasi 001 → 018 (juga berjalan otomatis saat api menyala)
+docker compose exec api alembic upgrade head      # migrasi 001 → 022 (juga berjalan otomatis saat api menyala)
 ```
 
 Pilih salah satu jenis data:
@@ -25,8 +25,9 @@ Pilih salah satu jenis data:
 ```bash
 # a) data minimal (8 akun + 1 dokumen) — untuk mencoba alur dari nol
 docker compose exec api python -m seed.run
-# b) dataset demo lengkap (30 dokumen, semua status) — HANYA di DB kosong, jangan setelah (a)
+# b) dataset demo lengkap (50 dokumen, semua status) — HANYA di DB kosong: set CORPUS_SYNC_AUTO=false di .env sebelum api pertama kali menyala
 docker compose exec api python -m seed.generate --seed 42
+docker compose exec api python -m seed.scale
 docker compose exec api python -m seed.validate
 ```
 
@@ -56,6 +57,8 @@ Catatan upgrade ke versi ini:
 - Keputusan keberlakuan lama otomatis dianggap **APPROVED** (warisan) agar kewajiban yang ada tetap tertelusur.
 - Asesmen lama berstatus CONCLUDED dan buktinya SUBMITTED: terima bukti lalu ulangi asesmen + sign-off agar dihitung skor (validator menampilkannya sebagai peringatan).
 - Ekstraksi baru kini mewajibkan keputusan keberlakuan yang disetujui (halaman Kepatuhan → Keberlakuan).
+- Upgrade ke tahap 4 (migrasi 022): semua pengguna harus masuk ulang; ubah `ACCESS_TOKEN_EXPIRE_MINUTES` di `.env` lama menjadi 30; jenis instrumen di luar daftar menjadi `OTHER`; kewajiban aktif lama tetap aktif tetapi ditandai belum lengkap.
+- `seed.validate` pada data demo lama dapat melaporkan *Persetujuan tanpa jejak audit*: itu berasal dari `seed.scale` versi lama, bukan dari migrasi. Buat ulang data demonya bila ingin bersih.
 - **Jangan** menjalankan `docker compose down -v` kecuali sengaja menghapus database.
 
 ## 4. Konfigurasi
@@ -65,7 +68,7 @@ Catatan upgrade ke versi ini:
 | `DATABASE_URL` | koneksi PostgreSQL (`postgres:5432` di dalam Docker) |
 | `REDIS_URL` | broker Celery |
 | `JWT_SECRET_KEY` | wajib acak ≥ 32 karakter; aplikasi **menolak start** bila `ENVIRONMENT=production` dan secret bawaan |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | masa berlaku sesi (default 480) |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | masa berlaku token akses (default 30); sesi diperpanjang otomatis sampai `REFRESH_TOKEN_EXPIRE_DAYS` (default 7) |
 | `OPENAI_API_KEY`, `LLM_MODEL_NAME` | kosong = ekstraktor aturan; terisi = LLM via AI Gateway |
 | `MINIO_*` | penyimpanan objek; bila MinIO tidak dijalankan, berkas disimpan di folder `./storage` |
 
@@ -80,21 +83,36 @@ Parameter runtime (jendela remediasi, ambang keyakinan AI, SLA reviu, ukuran buk
 | Metrik | `GET /api/v1/metrics` (login admin/auditor) atau halaman Administrasi |
 | Backup | `make backup` → berkas `.sql`; juga salin folder `storage/` (berkas bukti) |
 | Restore | DB kosong → `docker exec -i rcip_postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backup.sql` |
-| Test | `docker compose exec api pytest -q` (183 test, termasuk generator & evaluasi AI; memakai database terpisah `rcip_test`) |
+| Test | `docker compose exec api pytest -q` (224 test, termasuk generator & evaluasi AI; memakai database terpisah `rcip_test`) |
 | Evaluasi AI | `docker compose exec api python -m app.ai.evaluate` (perlu korpus sintetis) |
 | Regenerasi dokumentasi | `python -m app.api_docs` · `python -m seed.data_dictionary` |
 
-## 6. Build produksi frontend
+## 6. Produksi
+
+`docker-compose.prod.yml` berdiri sendiri: nginx dengan TLS (satu-satunya port terbuka, 80 dan 443), API tanpa `--reload`, penjadwal terpisah, ClamAV wajib, MinIO, dan cadangan harian.
+
+1. Lengkapi `.env`: password database, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `JWT_SECRET_KEY` acak, dan `CORS_ORIGINS=https://domain-anda`.
+2. Letakkan sertifikat di `docker/nginx/certs/fullchain.pem` dan `docker/nginx/certs/privkey.pem`. Untuk percobaan:
+   ```bash
+   openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=localhost" -keyout docker/nginx/certs/privkey.pem -out docker/nginx/certs/fullchain.pem
+   ```
+3. Jalankan:
+   ```bash
+   docker compose -f docker-compose.prod.yml up -d --build
+   docker compose -f docker-compose.prod.yml exec api python -m seed.run      # sekali, pada database kosong
+   ```
+4. Ganti semua password akun demo sebelum alamatnya dibagikan. Server membutuhkan RAM ≥ 4 GB (ClamAV ±2 GB); selama ClamAV mengunduh basis datanya pertama kali, unggahan ditolak.
+
+### Cadangan dan pemulihan
+
+Layanan `backup` menulis ke folder `backups/` setiap pukul 02.00 WIB dan menyimpan 14 hari. Cadangan langsung: `docker compose -f docker-compose.prod.yml exec backup sh /scripts/backup.sh`. **Salin folder itu ke mesin lain**; cadangan di server yang sama tidak melindungi dari kerusakan server.
 
 ```bash
-cd web && npm ci && npm run build      # hasil statis di web/dist
+C="docker compose -f docker-compose.prod.yml"
+$C stop api worker beat
+$C exec backup sh -c 'dropdb --force "$PGDATABASE" && createdb "$PGDATABASE" && pg_restore --no-owner --exit-on-error -d "$PGDATABASE" /backups/rcip_db_TANGGAL.dump'
+$C start api worker beat
 ```
-Sajikan `web/dist` dengan Nginx/Caddy dan teruskan `/api` ke `api:8000` (contoh blok Nginx):
-```nginx
-location /api/ { proxy_pass http://api:8000; proxy_set_header X-Correlation-Id $request_id; }
-location / { root /usr/share/nginx/html; try_files $uri /index.html; }
-```
-Gunakan HTTPS di server bersama, ubah `allow_origins` CORS di `app/main.py` sesuai domain, dan jalankan uvicorn tanpa `--reload` dengan beberapa worker (`--workers 2`).
 
 ## 7. Pemecahan masalah
 

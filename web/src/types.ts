@@ -7,6 +7,7 @@ export type Doc = { id: string; canonical_number: string; title_id: string; stat
     year?: number | null; enacted_date?: string | null; promulgated_date?: string | null; gazette_ref?: string | null;
   labels?: { dimension: string; value: string; state: string }[];
   created_at?: string;
+  is_synthetic?: boolean; unverified_source?: boolean;  // teks buatan demo · RKR-06 sumber belum terverifikasi
   // sumber asal dokumen (registri sumber, FR-RKM-001)
   source?: { id: string; name: string; status: string } | null;
   // extraction_method: "TEXT_LAYER" | "OCR" | "PLAIN_TEXT" (cara teks versi ini diperoleh)
@@ -39,12 +40,23 @@ export type Obligation = { id: string; state: string; summary: string; deadline:
   frequency?: string | null; original_text?: string; created_at?: string; citation: Citation;
   supporting_phrases?: string[]; model_id?: string | null; low_confidence?: boolean; reopen_reason?: string | null;
   legal_question?: string | null; legal_answer?: string | null; legal_reviewer?: string | null; legal_position_version?: number | null;
+  regulated_entity?: string | null; prohibited_actions?: string[]; condition_text?: string | null; deadline_type?: string | null;
+  deadline_date?: string | null; response_window?: string | null; trigger_condition?: string | null; reporting_recipient?: string | null;
+  required_evidence?: string | null; materiality?: string | null; obligation_character?: string | null; effective_date?: string | null;
+  sunset_date?: string | null; sanction_reference?: string | null; notes?: string | null; flags?: string[]; missing_fields?: string[];
   required_actions?: string[]; ai?: { template: string; model_id: string; schema_valid: boolean; grounding_passed: boolean; confidence: number | null } | null };
-export type Risk = { id: string; obligation_id: string; title: string; severity: string; obligation_summary?: string };
+export type Risk = { id: string; obligation_id: string; title: string; severity: string; obligation_summary?: string;
+  description?: string | null; category?: string | null; likelihood?: string | null; impact?: string | null; residual_rating?: string | null;
+  owner_id?: string | null; owner?: string | null; state?: string; retired_reason?: string | null };
+export type Mapping = { obligation_id: string; coverage: "FULL" | "PARTIAL"; rationale?: string | null; gap_description?: string | null; state: string };
 export type Control = { id: string; risk_id?: string | null; risk_title?: string | null; title: string; owner_id?: string | null;
   owner?: string | null; obligation_id?: string | null; obligation_ids: string[]; evidence_count: number; evidence_accepted: number;
+  description?: string | null; control_type?: string | null; automation_level?: string | null; frequency?: string | null;
+  responsible_function?: string | null; expected_evidence_type?: string | null; procedure_reference?: string | null;
+  lifecycle_state?: string; retired_reason?: string | null; mappings?: Mapping[];
   evidence_pending: number; source_changed?: boolean; latest_assessment?: string | null; latest_assessment_state?: string | null; latest_assessment_id?: string | null };
 export type Evidence = { id: string; filename: string; description?: string | null; sha256: string; size_bytes?: number | null; ai_review?: import("./AiReview").AiReviewData | null;
+  evidence_type?: string | null; period_start?: string | null; period_end?: string | null; source_system?: string | null; valid_until?: string | null;
   state: string; uploaded_by?: string; uploaded_at?: string; reviewed_by?: string | null; review_rationale?: string |  null };
 export type Assessment = { period_start?: string; period_end?: string; scope?: string; risk_rating?: string; next_review_date?: string; id: string; control_id: string; control?: string | null; state: string; result: string;
   design_result: string; operating_result: string; design_rationale: string; operating_rationale: string;

@@ -14,9 +14,10 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.compliance.common import get_or_404, iso, now, require_text, sid, today, user_names
-from app.compliance.models import Control, Evidence, Finding, Obligation, RemediationAction
+from app.compliance.models import Control, Evidence, EvidenceRequest, Finding, Obligation, RemediationAction
 from app.corpus.models import Document, DocumentVersion, Provision, ProvisionVersion
-from app.platform.governance import audit, record_approval
+from app.platform.governance import audit, record_approval, submit_for_approval
+from app.platform.notify import notify
 from app.platform.models import AppUser, Approval, AuditEvent
 from app.platform.permissions import own_only, require
 from app.shared.database import get_db
@@ -51,7 +52,7 @@ TERMINAL = {V.FindingState.CLOSED.value, V.FindingState.RISK_ACCEPTED.value}
 
 # ---------- skema ----------
 class FindingIn(BaseModel):
-    obligation_id: str
+    obligation_id: Optional[str] = None    # kewajiban ATAU kontrol wajib diisi (FRD §8.2.16)
     title: str
     description: str
     severity: V.Severity = V.Severity.MEDIUM
@@ -174,11 +175,14 @@ def _evidence_dto(e: Evidence, names: dict) -> dict:
             "uploaded_at": iso(e.uploaded_at), "reviewed_by": names.get(sid(e.reviewed_by)),
             "reviewed_at": iso(e.reviewed_at), "review_rationale": e.review_rationale,
             "control_id": sid(e.control_id), "remediation_action_id": sid(e.remediation_action_id),
-            "ai_review": e.ai_review}
+            "ai_review": e.ai_review, "evidence_type": e.evidence_type, "period_start": iso(e.period_start),
+            "period_end": iso(e.period_end), "source_system": e.source_system, "valid_until": iso(e.valid_until),
+            "is_synthetic": e.is_synthetic, "request_id": sid(e.request_id), "supersedes_id": sid(e.supersedes_id),
+            "uploaded_by_id": sid(e.uploaded_by)}
 
 
 def finding_dto(db: Session, f: Finding, names: dict, with_actions: bool = True) -> dict:
-    ob = db.get(Obligation, f.obligation_id)
+    ob = db.get(Obligation, f.obligation_id) if f.obligation_id else None
     ctl = db.get(Control, f.control_id) if f.control_id else None
     actions = db.scalars(select(RemediationAction).where(RemediationAction.finding_id == f.id)
                          .order_by(RemediationAction.created_at)).all()
@@ -201,7 +205,7 @@ def finding_dto(db: Session, f: Finding, names: dict, with_actions: bool = True)
         "overdue_actions": overdue_actions,
         "obligation": {"id": str(ob.id), "summary": ob.plain_language_summary, "state": ob.state,
                        "citation": _citation(db, ob)} if ob else None,
-        "obligation_id": str(f.obligation_id),
+        "obligation_id": sid(f.obligation_id), "related_obligation_ids": f.related_obligation_ids or [],
         "control": {"id": str(ctl.id), "title": ctl.title} if ctl else None,
         "assessment_id": sid(f.assessment_id),
         "closure": {"submitted_by": names.get(sid(f.closure_submitted_by)), "submitted_at": iso(f.closure_submitted_at),
@@ -260,14 +264,17 @@ def finding_detail(fid: str, db: Session = Depends(get_db), user: AppUser = Depe
 @router.post("/findings", response_model=ResponseWrapper[dict])
 def create_finding(body: FindingIn, db: Session = Depends(get_db), user: AppUser = Depends(FINDING_CREATE)):
     """FR-EVR-004: temuan manual wajib tertaut ke kewajiban, memiliki severity dan pemilik."""
-    ob = get_or_404(db, Obligation, body.obligation_id)
-    if ob.state in (V.ObligationState.AI_DRAFT.value, V.ObligationState.IN_VALIDATION.value, V.ObligationState.PENDING_LEGAL.value):        raise AppError(409, "AI_DRAFT_BLOCKED", "Temuan tidak dapat ditautkan ke kewajiban yang belum divalidasi")
+    if not body.obligation_id and not body.control_id:
+        raise AppError(422, "LINK_REQUIRED", "Temuan wajib tertaut ke kewajiban atau kontrol")
+    ob = get_or_404(db, Obligation, body.obligation_id) if body.obligation_id else None
+    if ob and ob.state in V.UNVALIDATED_OBLIGATION:
+        raise AppError(409, "OBLIGATION_NOT_VALIDATED", "Temuan tidak dapat ditautkan ke kewajiban yang belum divalidasi")
     get_or_404(db, AppUser, body.owner_id)
     if body.control_id:
         get_or_404(db, Control, body.control_id)
     target = body.target_closure_date or today() + timedelta(days=window_days(db, body.severity.value))
     validate_due_date(db, body.severity.value, target)
-    f = Finding(obligation_id=ob.id, kind="MANUAL", source_type=V.FindingSource.MANUAL.value,
+    f = Finding(obligation_id=ob.id if ob else None, kind="MANUAL", source_type=V.FindingSource.MANUAL.value,
                 title=require_text(body.title, "title"), description=require_text(body.description, "description"),
                 severity=body.severity.value, owner_id=body.owner_id, control_id=body.control_id,
                 raised_by=user.id, target_closure_date=target,
@@ -277,6 +284,8 @@ def create_finding(body: FindingIn, db: Session = Depends(get_db), user: AppUser
     db.flush()
     audit(db, user.id, "FINDING_RAISED", "finding", f.id, after={"severity": f.severity, "state": f.state,
                                                                   "priority": f.priority, "root_cause": f.root_cause})
+    notify(db, [f.owner_id], "FINDING_RAISED", f"Temuan baru untuk Anda: {f.title}", f.description, link=f"temuan/{f.id}",
+           object_type="finding", object_id=f.id, dedupe_key=f"find:{f.id}")
     db.commit()
     return ResponseWrapper(data={"id": str(f.id), "state": f.state})
 
@@ -352,18 +361,41 @@ def extend_action(aid: str, body: ExtendIn, db: Session = Depends(get_db), user:
 
 @router.post("/actions/{aid}/evidence", response_model=ResponseWrapper[dict])
 async def upload_action_evidence(aid: str, file: UploadFile = File(...), description: str = Form(""),
+                                 synthetic_acknowledged: bool = Form(False),
                                  db: Session = Depends(get_db), user: AppUser = Depends(EVIDENCE_UPLOAD)):
     a = get_or_404(db, RemediationAction, aid)
     _action_actor(db, a, user)
     if a.state in (V.ActionState.DONE.value, V.ActionState.CANCELLED.value):
         raise AppError(409, "INVALID_STATE", f"Tindakan berstatus {a.state}")
-    ev = await store_evidence(db, file, user, description=description, remediation_action_id=a.id)
+    ev = await store_evidence(db, file, user, description=description, remediation_action_id=a.id,
+                              synthetic_acknowledged=synthetic_acknowledged)
     db.commit()
     return ResponseWrapper(data={"id": str(ev.id), "sha256": ev.sha256, "state": ev.state})
 
 
 async def store_evidence(db: Session, file: UploadFile, user: AppUser, *, description: str = "",
-                         control_id=None, remediation_action_id=None) -> Evidence:
+                         control_id=None, remediation_action_id=None, synthetic_acknowledged: bool = False,
+                         evidence_type: Optional[str] = None, period_start: Optional[date] = None, period_end: Optional[date] = None,
+                         source_system: Optional[str] = None, valid_until: Optional[date] = None,
+                         request_id: Optional[str] = None, supersedes_id: Optional[str] = None) -> Evidence:
+    if not synthetic_acknowledged:  # A-06: lingkungan ini hanya untuk data sintetis
+        raise AppError(422, "SYNTHETIC_ACK_REQUIRED", "Nyatakan dulu bahwa berkas ini data sintetis, bukan data asli organisasi/nasabah",
+                       {"field": "synthetic_acknowledged"})
+    if period_start and period_end and period_end < period_start:
+        raise AppError(422, "INVALID_PERIOD", "Akhir periode bukti mendahului awalnya")
+    if valid_until and valid_until < today():
+        raise AppError(422, "ALREADY_EXPIRED", "Masa berlaku bukti sudah lewat")
+    req = None
+    if request_id:
+        req = get_or_404(db, EvidenceRequest, request_id)
+        if str(req.control_id) != str(control_id):
+            raise AppError(422, "REQUEST_MISMATCH", "Permintaan bukti ini untuk kontrol lain")
+        if req.state not in ("REQUESTED", "SUBMITTED"):
+            raise AppError(409, "INVALID_STATE", f"Permintaan bukti berstatus {req.state}")
+    if supersedes_id:
+        old = get_or_404(db, Evidence, supersedes_id)
+        if str(old.control_id) != str(control_id) or old.state not in ("ACCEPTED", "EXPIRED"):
+            raise AppError(422, "BAD_SUPERSEDES", "Hanya bukti yang sudah diterima pada kontrol yang sama yang dapat digantikan")
     data = await file.read()
     if not data:
         raise AppError(422, "EMPTY_FILE", "Berkas bukti kosong")
@@ -375,14 +407,22 @@ async def store_evidence(db: Session, file: UploadFile, user: AppUser, *, descri
     sha = services.sha256_hex(data)
     target = control_id or remediation_action_id
     key = f"evidence/{target}/{sha[:12]}_{file.filename}"
-    put_object(key, data, file.content_type or "application/octet-stream")
-    ev = Evidence(control_id=control_id, remediation_action_id=remediation_action_id,
+    if not put_object(key, data, file.content_type or "application/octet-stream"):
+        raise AppError(503, "STORAGE_UNAVAILABLE", "Berkas gagal disimpan; bukti tidak dicatat. Coba lagi nanti.")
+    ev = Evidence(is_synthetic=True, evidence_type=(evidence_type or "").strip() or None, period_start=period_start,
+                  period_end=period_end, source_system=(source_system or "").strip() or None, valid_until=valid_until,
+                  request_id=req.id if req else None, supersedes_id=supersedes_id or None, control_id=control_id, remediation_action_id=remediation_action_id,
                   filename=file.filename or "evidence", object_key=key, sha256=sha, size_bytes=len(data),
                   description=description or None, uploaded_by=user.id, state=V.EvidenceState.SUBMITTED.value)
     db.add(ev)
     db.flush()
     audit(db, user.id, "EVIDENCE_SUBMITTED", "evidence", ev.id,
-          after={"sha256": sha, "control_id": sid(control_id), "remediation_action_id": sid(remediation_action_id)})
+          after={"sha256": sha, "control_id": sid(control_id), "remediation_action_id": sid(remediation_action_id),
+                 "request_id": request_id, "evidence_type": ev.evidence_type})
+    if req:
+        req.state = "SUBMITTED"
+        notify(db, [req.created_by], "EVIDENCE_SUBMITTED", f"Bukti masuk untuk permintaan: {req.description[:120]}", ev.filename,
+               link=f"kontrol/{control_id}", object_type="evidence", object_id=ev.id, dedupe_key=f"evsub:{ev.id}")
     return ev
 
 
@@ -395,10 +435,26 @@ def review_evidence(eid: str, body: EvidenceReviewIn, db: Session = Depends(get_
                        f"Bukti berstatus {ev.state} tidak dapat ditinjau ulang")
     if body.outcome not in (V.EvidenceState.ACCEPTED.value, V.EvidenceState.REJECTED.value):
         raise AppError(422, "BAD_OUTCOME", "outcome harus ACCEPTED atau REJECTED")
+    if ev.uploaded_by and str(ev.uploaded_by) == str(user.id):
+        from app.platform.governance import enforce_maker_checker
+        enforce_maker_checker(user.id, ev.uploaded_by, None, "evidence", ev.id)  # pengunggah tidak meninjau buktinya sendiri
     rationale = require_text(body.rationale, "rationale", "RATIONALE_REQUIRED")
     ev.state, ev.review_rationale, ev.reviewed_by, ev.reviewed_at = body.outcome, rationale, user.id, now()
     audit(db, user.id, f"EVIDENCE_{body.outcome}", "evidence", ev.id, before={"state": "SUBMITTED"},
           after={"state": body.outcome, "rationale": rationale})
+    accepted = body.outcome == V.EvidenceState.ACCEPTED.value
+    if accepted and ev.supersedes_id:
+        old = db.get(Evidence, ev.supersedes_id)
+        if old.state in ("ACCEPTED", "EXPIRED"):
+            audit(db, user.id, "EVIDENCE_SUPERSEDED", "evidence", old.id, before={"state": old.state},
+                  after={"state": "SUPERSEDED", "by": str(ev.id)})
+            old.state = "SUPERSEDED"
+    if ev.request_id:
+        req = db.get(EvidenceRequest, ev.request_id)
+        if req.state in ("REQUESTED", "SUBMITTED"):
+            req.state = "FULFILLED" if accepted else "REQUESTED"  # bukti ditolak → pemilik mengunggah ulang
+    notify(db, [ev.uploaded_by], f"EVIDENCE_{body.outcome}", f"Bukti {'diterima' if accepted else 'ditolak'}: {ev.filename}", rationale,
+           link="kontrol-saya" if ev.control_id else "temuan", object_type="evidence", object_id=ev.id, dedupe_key=f"evrev:{ev.id}")
     db.commit()
     return ResponseWrapper(data={"id": str(ev.id), "state": ev.state})
 
@@ -478,6 +534,8 @@ def submit_closure(fid: str, db: Session = Depends(get_db), user: AppUser = Depe
                        f"{len(pending)} tindakan belum selesai" if live else "Temuan belum memiliki tindakan selesai")
     f.closure_submitted_by, f.closure_submitted_at = user.id, now()
     _set_state(db, f, V.FindingState.PENDING_CLOSURE_VALIDATION.value, user, "CLOSURE_SUBMITTED")
+    submit_for_approval(db, "finding", f.id, "finding_closure", [user.id, f.raised_by, *(a.owner_id for a in actions)], user.id,
+                        f"Penutupan temuan {f.title or ''}"[:150], f"temuan/{f.id}")
     db.commit()
     return ResponseWrapper(data={"id": str(f.id), "state": f.state})
 

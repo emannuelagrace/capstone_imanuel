@@ -1,10 +1,8 @@
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from app.corpus import catalog, services
 from typing import Optional
 from urllib.parse import quote
 import hashlib
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 import uuid  # untuk object_id audit dokumen/versi yang dihapus
@@ -16,11 +14,13 @@ from sqlalchemy.orm import Session
 from pathlib import Path
 from uuid import uuid4
 
-from app.corpus import services
+from app.corpus import catalog, services
+from app.corpus.units import as_dicts
 from app.corpus.models import (Change, ChangeSet, Document, DocumentVersion, Provision, ProvisionVersion, RegulatorySource,
                                TaxonomyLabel, VersionWithdrawal)
 from app.corpus.sources import get_source, normalise_url, require_active, url_allowed
 from app.platform.auth import current_user
+from app.platform.events import publish as publish_event
 from app.platform.governance import audit
 from app.platform.models import AppUser
 from app.platform.permissions import allows, require, require_any
@@ -28,7 +28,7 @@ from app.shared.database import get_db
 from app.shared.errors import AppError
 from app.shared.schemas import CitationResolveRequest, CitationResolveResponse, ResponseWrapper
 from app.shared.storage import get_object, object_exists, put_object
-from app.shared.vocabularies import AppRole, VersionState
+from app.shared.vocabularies import InstrumentType, VersionState
 
 router = APIRouter(tags=["corpus"])
 # Otorisasi memakai matriks RBAC (app/shared/rbac_matrix.py): tiap endpoint menyebut kapabilitas + huruf aksi tabel.
@@ -36,7 +36,7 @@ router = APIRouter(tags=["corpus"])
 
 class DocumentCreate(BaseModel):
     canonical_number: str
-    instrument_type: str = "POJK"
+    instrument_type: InstrumentType = InstrumentType.POJK   # kosakata tertutup (DQ-02)
     issuer: str = "Otoritas Jasa Keuangan"
     title_id: str
     source_id: Optional[str] = None  # sumber terdaftar (menu Sumber regulasi); wajib ACTIVE
@@ -47,13 +47,16 @@ class DocumentCreate(BaseModel):
     enacted_date: Optional[date] = None      # tanggal penetapan
     promulgated_date: Optional[date] = None  # tanggal pengundangan
     gazette_ref: Optional[str] = None        # rujukan lembaran/berita negara
+    is_synthetic: bool = False               # teks buatan untuk demo, selalu ditandai di layar dan laporan
+    unverified_source: bool = False          # RKR-06: belum dapat diverifikasi pada portal resmi → memblokir laporan
 
 class DocumentUpdate(BaseModel):
     """Ubah data dokumen. Nomor regulasi hanya boleh diubah selama belum ada versi yang pernah terbit.
     Field katalog (tahun, tanggal, lembaran) boleh dikosongkan dengan mengirim null."""
     canonical_number: Optional[str] = None
     title_id: Optional[str] = None
-    instrument_type: Optional[str] = None
+    instrument_type: Optional[InstrumentType] = None
+    unverified_source: Optional[bool] = None
     issuer: Optional[str] = None
     year: Optional[int] = None
     enacted_date: Optional[date] = None
@@ -76,7 +79,7 @@ def _doc_snapshot(doc: Document) -> dict:
             "issuer": doc.issuer, "year": doc.year,
             "enacted_date": str(doc.enacted_date) if doc.enacted_date else None,
             "promulgated_date": str(doc.promulgated_date) if doc.promulgated_date else None,
-            "gazette_ref": doc.gazette_ref}
+            "gazette_ref": doc.gazette_ref, "unverified_source": doc.unverified_source}
 
 
 class ProvisionCorrection(BaseModel):
@@ -119,6 +122,7 @@ def create_document(body: DocumentCreate, db: Session = Depends(get_db),
     if not number or not title:
         raise AppError(422, "VALIDATION_ERROR", "Nomor regulasi dan judul wajib diisi", {"field": "canonical_number"})
     _check_year(body.year)
+    number = catalog.qualify_number(number, body.instrument_type.value)
     # FR-RKM-008 (c): nomor yang sama setelah dinormalisasi diblokir, dan dokumen yang sudah ada disebutkan
     twin = catalog.find_same_number(db, number)
     if twin:
@@ -130,7 +134,8 @@ def create_document(body: DocumentCreate, db: Session = Depends(get_db),
     else:  # kompatibilitas lama (seed, tes): sumber dicari/dibuat dari kategori
         src = services.get_or_create_source(db, body.source_category, body.source_category, body.issuer, body.base_url)
     require_active(src)
-    doc = Document(source_id=src.id, canonical_number=number, instrument_type=body.instrument_type,
+    doc = Document(source_id=src.id, canonical_number=number, instrument_type=body.instrument_type.value,
+                   is_synthetic=body.is_synthetic, unverified_source=body.unverified_source,
                    issuer=body.issuer, title_id=title, year=body.year or catalog.extract_year(number),
                    enacted_date=body.enacted_date, promulgated_date=body.promulgated_date,
                    gazette_ref=(body.gazette_ref or "").strip() or None)
@@ -166,7 +171,7 @@ def list_documents(db: Session = Depends(get_db),
                     "created_at": d.created_at.isoformat() if d.created_at else None,
                     "year": d.year, "enacted_date": str(d.enacted_date) if d.enacted_date else None,
                     "promulgated_date": str(d.promulgated_date) if d.promulgated_date else None,
-                    "gazette_ref": d.gazette_ref,
+                    "gazette_ref": d.gazette_ref, "is_synthetic": d.is_synthetic, "unverified_source": d.unverified_source,
                     # FR-RKM-008 (a): nomor yang tidak sesuai pola jenis instrumen diterima, tetapi ditandai
                     "number_anomaly": catalog.number_anomaly(d.canonical_number, d.instrument_type),
                                         # FR-RKM-010: dasar status (relasi / tanggal / override manual) beserta justifikasinya
@@ -235,12 +240,12 @@ async def upload_version(
             "Berkas yang diunggah kosong"
         )
 
-    # 3. Membatasi ukuran file maksimal 30 MB
-    if len(data) > 30 * 1024 * 1024:
+    # 3. Membatasi ukuran file maksimal 100 MB
+    if len(data) > 100 * 1024 * 1024:
         raise AppError(
             413,
             "FILE_TOO_LARGE",
-            "Ukuran berkas maksimum adalah 30 MB"
+            "Ukuran berkas maksimum adalah 100 MB"
         )
 
     # 4. Memeriksa signature PDF
@@ -250,6 +255,10 @@ async def upload_version(
             "INVALID_PDF",
             "Berkas tidak memiliki signature PDF yang valid"
         )
+
+    # 4a. Pemindaian malware, sama dengan unggahan bukti
+    from app.shared.filescan import scan_upload
+    scan_upload(filename, data)
 
     # 4b. FR-RKM-002: berkas yang identik byte-per-byte sudah ada di korpus → tolak sebagai duplikat
     digest = hashlib.sha256(data).hexdigest()
@@ -359,14 +368,15 @@ def update_document(doc_id: str, body: DocumentUpdate, db: Session = Depends(get
     (versi terbit sudah disitasi kewajiban & laporan dengan nomor itu)."""
     doc = _get(db, Document, doc_id)
     before = _doc_snapshot(doc)
-    core = body.model_dump(exclude_none=True, include={"canonical_number", "title_id", "instrument_type", "issuer"})
+    core = body.model_dump(exclude_none=True, include={"canonical_number", "title_id", "instrument_type", "issuer"}, mode="json")
     changes: dict = {k: v.strip() for k, v in core.items()}
     if any(not v for v in changes.values()):
         raise AppError(422, "VALIDATION_ERROR", "Isian tidak boleh kosong", {"fields": [k for k, v in changes.items() if not v]})
     if "title_id" in changes:
         changes["title_id"] = catalog.normalise_title(changes["title_id"])
     if "canonical_number" in changes:
-        changes["canonical_number"] = catalog.normalise_number(changes["canonical_number"])
+        changes["canonical_number"] = catalog.qualify_number(catalog.normalise_number(changes["canonical_number"]),
+                                                             changes.get("instrument_type") or doc.instrument_type)
     # field katalog: hanya yang dikirim; null = kosongkan
     sent = body.model_fields_set
     if "year" in sent:
@@ -375,6 +385,8 @@ def update_document(doc_id: str, body: DocumentUpdate, db: Session = Depends(get
     for f in ("enacted_date", "promulgated_date"):
         if f in sent:
             changes[f] = getattr(body, f)
+    if body.unverified_source is not None:
+        changes["unverified_source"] = body.unverified_source
     if "gazette_ref" in sent:
         changes["gazette_ref"] = (body.gazette_ref or "").strip() or None
     new_number = changes.get("canonical_number")
@@ -390,7 +402,7 @@ def update_document(doc_id: str, body: DocumentUpdate, db: Session = Depends(get
                             "existing_title": twin.title_id})
     for k, v in changes.items():
         setattr(doc, k, v)
-        after = _doc_snapshot(doc)
+    after = _doc_snapshot(doc)
     if after == before:
         return ResponseWrapper(data={"id": str(doc.id), "changed": False})
     audit(db, user.id, "DOCUMENT_UPDATED", "document", doc.id, before=before, after=after)
@@ -411,7 +423,9 @@ def list_provisions(version_id: str, db: Session = Depends(get_db),
                                   "path": p.hierarchical_path, "text": pv.text,
                                   "confidence": float(pv.segmentation_confidence),
                                   "corrected_by_human": pv.corrected_by_human,
-                                  "low_confidence_text": pv.low_confidence_text  # true → badge "Teks OCR" di UI
+                                  "low_confidence_text": pv.low_confidence_text,  # true → badge "Teks OCR" di UI
+                                  "namespace": p.namespace,           # AMENDING = instruksi peraturan perubahan
+                                  "units": as_dicts(pv.text)          # ayat/huruf/angka yang dapat disitasi
                                   } for pv, p in rows])
 
 
@@ -431,9 +445,20 @@ def correct_provision(pv_id: str, body: ProvisionCorrection, db: Session = Depen
     pv.segmentation_confidence = 1.0  # FR-RKM-006 BR-3: koreksi manusia → keyakinan 1.0
     dv.state = VersionState.UNDER_CORRECTION.value  # versi berstatus "sedang dikoreksi" (masih draf)
     audit(db, user.id, "PROVISION_CORRECTED", "provision_version", pv.id, before=before, after={"text": body.text})
+    if before["low_confidence_text"]:
+        _text_confirmed_event(db, dv, pv, user)
     db.commit()
     _share(db, dv.document_id)  # koreksi teks ikut dibagikan ke tim
     return ResponseWrapper(data={"id": str(pv.id)})
+
+
+def _text_confirmed_event(db: Session, dv: DocumentVersion, pv: ProvisionVersion, user: AppUser) -> None:
+    db.flush()
+    left = db.scalar(select(func.count()).select_from(ProvisionVersion).where(
+        ProvisionVersion.document_version_id == dv.id, ProvisionVersion.low_confidence_text.is_(True))) or 0
+    publish_event(db, "PROVISION_TEXT_CONFIRMED", {
+        "provision_version_id": str(pv.id), "version_id": str(dv.id), "remaining": left,
+        "document": db.get(Document, dv.document_id).canonical_number}, user)
 
 
 # Tombol "Konfirmasi teks" di UI memanggil endpoint ini (khusus Analis)
@@ -452,6 +477,7 @@ def confirm_text(pv_id: str, db: Session = Depends(get_db),
     # hapus tanda OCR + tandai sudah diperiksa manusia; teks pasal tidak diubah
     pv.low_confidence_text, pv.corrected_by_human = False, True
     audit(db, user.id, "TEXT_CONFIRMED_BY_ANALYST", "provision_version", pv.id)  # siapa mengonfirmasi, kapan
+    _text_confirmed_event(db, dv, pv, user)
     db.commit()
     _share(db, dv.document_id)  # konfirmasi OCR ikut dibagikan ke tim
     return ResponseWrapper(data={"id": str(pv.id), "low_confidence_text": False})
@@ -462,7 +488,10 @@ def publish(version_id: str, db: Session = Depends(get_db),
             user: AppUser = Depends(require("document_version", "C"))):  # menerbitkan = membuat Document Version imutabel
     dv = _get(db, DocumentVersion, version_id)
     services.publish_version(db, dv)
-    audit(db, user.id, "VERSION_PUBLISHED", "document_version", dv.id)
+    doc = db.get(Document, dv.document_id)
+    audit(db, user.id, "VERSION_PUBLISHED", "document_version", dv.id, object_version=dv.version_number)
+    publish_event(db, "DOCUMENT_VERSION_PUBLISHED", {"version_id": str(dv.id), "document_id": str(doc.id), "document": doc.canonical_number,
+                                                     "version_number": dv.version_number, "effective_date": str(dv.effective_date)}, user)
     cs = services.auto_changeset(db, dv)  # FR-RCI-001: perbandingan otomatis dengan versi terbit sebelumnya
     if cs:
         cs.created_by, cs.trigger_type = user.id, "NEW_VERSION_PUBLISHED"
@@ -730,7 +759,7 @@ def decide_withdrawal(wid: str, body: WithdrawalDecision, db: Session = Depends(
         raise AppError(422, "BAD_OUTCOME", "outcome harus APPROVED atau REJECTED")
     if body.outcome == "REJECTED" and not (body.reason or "").strip():
         raise AppError(422, "REASON_REQUIRED", "Alasan penolakan wajib diisi", {"field": "reason"})
-    enforce_maker_checker(user.id, w.requested_by)
+    enforce_maker_checker(user.id, w.requested_by, None, "version_withdrawal", w.id)
     dv = db.get(DocumentVersion, w.document_version_id)
     w.decided_by, w.decided_at, w.decision_reason = user.id, datetime.now(timezone.utc), (body.reason or "").strip() or None
     doc = db.get(Document, dv.document_id)
@@ -756,6 +785,8 @@ def decide_withdrawal(wid: str, body: WithdrawalDecision, db: Session = Depends(
             doc.status_changed_by, doc.status_changed_at = user.id, datetime.now(timezone.utc)
             audit(db, user.id, "DOCUMENT_STATUS_CHANGED", "document", doc.id, before={"status": before_status},
                   after={"status": "UNKNOWN", "reason": "Seluruh versi terbit telah ditarik"})
+        publish_event(db, "VERSION_WITHDRAWN", {"version_id": str(dv.id), "document_id": str(doc.id), "document": doc.canonical_number,
+                                                "version_number": dv.version_number, "impact": w.impact}, user)
         audit(db, user.id, "VERSION_WITHDRAWN", "document_version", dv.id,
               before={"state": "PUBLISHED"}, after={"state": dv.state, "reason": w.reason,
                                                    "requested_by": str(w.requested_by), "impact": w.impact})
@@ -802,6 +833,8 @@ def override_status(doc_id: str, body: StatusOverrideIn, db: Session = Depends(g
     audit(db, user.id, "STATUS_OVERRIDE_RECORDED", "document", doc.id, before=before,
           after={"status": doc.status, "basis": "MANUAL_OVERRIDE", "justification": justification,
                  "transitional_note": doc.transitional_note})
+    publish_event(db, "DOCUMENT_STATUS_CHANGED", {"document_id": str(doc.id), "document": doc.canonical_number, "status": doc.status,
+                                                  "affected_provision_version_ids": []}, user)
     db.commit()
     return ResponseWrapper(data={"id": str(doc.id), "status": doc.status, "status_basis": doc.status_basis})
 

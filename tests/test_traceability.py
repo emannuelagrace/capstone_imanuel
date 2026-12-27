@@ -23,8 +23,8 @@ def test_published_provision_text_is_immutable(db):
 
 
 def test_audit_is_append_only(db):
-    db.execute(text("""INSERT INTO platform.audit_event (actor_type, action, object_type, correlation_id)
-                       VALUES ('SYSTEM','TEST','test', gen_random_uuid())"""))
+    db.execute(text("""INSERT INTO platform.audit_event (actor_type, action, object_type, correlation_id, triggering_event_id)
+                       VALUES ('SYSTEM','TEST','test', gen_random_uuid(), gen_random_uuid())"""))
     with pytest.raises(DBAPIError) as e:
         db.execute(text("DELETE FROM platform.audit_event"))
     assert "APPEND_ONLY" in str(e.value)

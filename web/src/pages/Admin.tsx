@@ -2,68 +2,51 @@ import { useState } from "react";
 import { api } from "../api";
 import type { Role, User } from "../types";
 import type { Ctx } from "../ui";
-import { Empty, PageHead, ROLE_LABEL, can, fmtTime, useAction, useLoad } from "../ui";
+import { Check, Dialog, Empty, Facts, Form, Note, PageHead, ROLE_LABEL, Select, Status, Submit, Table, Tabs, Text, Waiting, ask, can, fmtTime, plural, rolesOf, useAction, useLoad } from "../ui";
+import { words } from "./Audit";
 import { TaxonomyPanel } from "./AdminTaxonomy";
 
-const ROLES = Object.keys(ROLE_LABEL) as Role[];
-const emptyNew = { username: "", email: "", password: "", roles: ["REGULATORY_ANALYST"] as Role[], justification: "Pembuatan akun baru" };
+const ROLES = Object.keys(ROLE_LABEL) as Role[]; type Account = User & { is_active: boolean; email: string }; type Tab = "users" | "settings" | "blocked" | "labels" | "jobs" | "metrics";
+const SETTING: Record<string, [string, string]> = {
+  "ai.confidence_floor": ["AI draft confidence", "Drafts below this value are marked as low confidence and must be reviewed"], "ai.relevance_floor": ["Copilot relevance", "Provisions below this value are not used in answers"], "copilot.review_threshold": ["Copilot review level", "Answers below this value are marked as low confidence"],
+  "auth.lockout_minutes": ["Account lock, in minutes", "How long an account stays locked"], "auth.lockout_threshold": ["Failed sign-ins before a lock", "Counted in a row"], "auth.max_failed_logins_per_minute": ["Failed sign-ins per minute", "Limit for one account"], "change.review_sla_days": ["Change review time, in days", "Time allowed to assess a regulatory change"], "evidence.max_file_mb": ["Largest evidence file, in MB", "Larger files are refused"],
+  "obligation.reminder_days": ["Deadline reminder, in days", "Obligations count as due soon within this time"], "ownership.ack_days": ["Owner confirmation, in days", "After this time the assignment is escalated"], "remediation.window_days.CRITICAL": ["Remediation of critical findings, in days", "Longest time allowed"], "remediation.window_days.HIGH": ["Remediation of high findings, in days", "Longest time allowed"], "remediation.window_days.MEDIUM": ["Remediation of medium findings, in days", "Longest time allowed (team assumption)"], "remediation.window_days.LOW": ["Remediation of low findings, in days", "Longest time allowed (team assumption)"] };
 
 export function Admin({ ctx }: { ctx: Ctx }) {
-  const userRoles = ctx.me.roles?.length ? ctx.me.roles : [ctx.me.role];
-  const isAdmin = userRoles.includes("SYSTEM_ADMINISTRATOR");
-  const [cfg, reload] = useLoad<any[]>(() => api("/config"), [], ctx.notify);
-  const [users, reloadUsers] = useLoad<(User & { is_active: boolean; email: string })[]>(() => userRoles.some(r => can(r, "user_admin_read")) ? api("/admin/users") : Promise.resolve([]), [], ctx.notify);
-  const [nu, setNu] = useState(emptyNew);
-  const userAct = useAction(ctx.notify, reloadUsers);
-  const canMetrics = userRoles.some(r => ["SYSTEM_ADMINISTRATOR", "INTERNAL_AUDITOR"].includes(r));
-  const [metrics] = useLoad<any>(() => canMetrics ? api("/metrics") : Promise.resolve(null), [], ctx.notify);
-  const [jobs, reloadJobs] = useLoad<any>(() => canMetrics ? api("/admin/jobs") : Promise.resolve(null), [], ctx.notify);
-  const [edit, setEdit] = useState<Record<string, { value: string; why: string }>>({});
-  const [userEdits, setUserEdits] = useState<Record<string, { roles: Role[]; justification: string }>>({});
-  const { run, busy } = useAction(ctx.notify, reload);
-  const admin = isAdmin;
-  const toggle = (arr: Role[], role: Role) => arr.includes(role) ? arr.filter(x => x !== role) : [...arr, role];
-  return <>
-    <PageHead crumbs="Laporan & Audit" title="Administrasi" intro="Kelola pengguna dan peran, konfigurasi runtime, serta kesehatan job sistem. Setiap perubahan administratif wajib memiliki justifikasi dan jejak audit." />
-    <section className="panel"><h2>Konfigurasi</h2>
-      {cfg?.length ? <div className="tablewrap"><table className="data"><thead><tr><th>Parameter</th><th>Nilai</th><th>Batas</th><th>Terakhir diubah</th>{admin && <th>Ubah</th>}</tr></thead>
-        <tbody>{cfg.map(c => <tr key={c.key}><td><b>{c.key}</b><div className="small muted">{c.description}</div></td><td>{c.value}{c.value !== c.default && <div className="small muted">bawaan {c.default}</div>}</td>
-          <td className="small">{c.min} – {c.max}</td><td className="small">{c.updated_by ? `${c.updated_by} · ${fmtTime(c.updated_at)}` : "—"}</td>
-          {admin && <td><div className="row" style={{ flexWrap: "nowrap" }}>
-            <input style={{ width: 80 }} type="number" step="any" value={edit[c.key]?.value ?? ""} placeholder={String(c.value)} onChange={e => setEdit({ ...edit, [c.key]: { value: e.target.value, why: edit[c.key]?.why || "" } })} />
-            <input style={{ width: 160 }} value={edit[c.key]?.why ?? ""} placeholder="Justifikasi" onChange={e => setEdit({ ...edit, [c.key]: { value: edit[c.key]?.value || "", why: e.target.value } })} />
-            <button className="btn sm" disabled={busy || !edit[c.key]?.value || !edit[c.key]?.why.trim()} onClick={() => run(async () => { await api(`/config/${c.key}`, { method: "PUT", body: { value: Number(edit[c.key].value), justification: edit[c.key].why } }); setEdit({ ...edit, [c.key]: { value: "", why: "" } }); }, `${c.key} diperbarui.`)}>Simpan</button></div></td>}</tr>)}</tbody></table></div> : <Empty>Belum ada konfigurasi.</Empty>}
-      {!admin && <p className="hint">Hanya Administrator Sistem yang dapat mengubah parameter.</p>}
-    </section>
-    <section className="panel"><h2>Pengguna & penetapan peran</h2>
-      {(users || []).length ? <div className="tablewrap"><table className="data"><thead><tr><th>Pengguna</th><th>Peran aktif</th><th>Status</th>{admin && <th>Ubah peran</th>}</tr></thead><tbody>
-        {(users || []).map(u => { const current = u.roles || [u.role]; const draft = userEdits[u.id] || { roles: current, justification: "" }; return <tr key={u.id}>
-          <td><b>{u.username}</b><div className="small muted">{u.email}</div></td>
-          <td>{current.map(r => ROLE_LABEL[r]).join(", ")}</td><td>{u.is_active ? "Aktif" : "Nonaktif"}</td>
-          {admin && <td><div className="form">{u.id !== ctx.me.user_id && <><div className="row" style={{ flexWrap: "wrap" }}>{ROLES.map(role => <label key={role} className="small"><input type="checkbox" checked={draft.roles.includes(role)} onChange={() => setUserEdits({ ...userEdits, [u.id]: { ...draft, roles: toggle(draft.roles, role) } })} /> {ROLE_LABEL[role]}</label>)}</div>
-            <input value={draft.justification} placeholder="Justifikasi perubahan peran" onChange={e => setUserEdits({ ...userEdits, [u.id]: { ...draft, justification: e.target.value } })} />
-            <button className="btn sm" disabled={userAct.busy || !draft.roles.length || !draft.justification.trim() || JSON.stringify([...draft.roles].sort()) === JSON.stringify([...current].sort())} onClick={() => userAct.run(async () => { await api(`/admin/users/${u.id}`, { method: "PATCH", body: { roles: draft.roles, justification: draft.justification } }); setUserEdits({ ...userEdits, [u.id]: { roles: draft.roles, justification: "" } }); }, "Peran pengguna diperbarui.")}>Simpan peran</button></>}
-            {u.id !== ctx.me.user_id && <button className="btn sm ghost" disabled={userAct.busy} onClick={() => { const reason = window.prompt(u.is_active ? "Alasan menonaktifkan akun:" : "Alasan mengaktifkan akun:"); if (reason?.trim()) userAct.run(() => api(`/admin/users/${u.id}`, { method: "PATCH", body: { is_active: !u.is_active, justification: reason } }), u.is_active ? "Akun dinonaktifkan; objek tanpa pemilik dicatat." : "Akun diaktifkan."); }}>{u.is_active ? "Nonaktifkan" : "Aktifkan"}</button>}</div></td>}
-        </tr>; })}
-      </tbody></table></div> : <Empty>Belum ada pengguna.</Empty>}
-      {admin && <div className="form" style={{ marginTop: 16 }}><h3>Tambah pengguna</h3>
-        <input placeholder="Username" value={nu.username} onChange={e => setNu({ ...nu, username: e.target.value })} />
-        <input placeholder="Email" value={nu.email} onChange={e => setNu({ ...nu, email: e.target.value })} />
-        <input type="password" placeholder="Password (min. 8 karakter)" value={nu.password} onChange={e => setNu({ ...nu, password: e.target.value })} />
-        <div className="row" style={{ flexWrap: "wrap" }}>{ROLES.map(role => <label key={role} className="small"><input type="checkbox" checked={nu.roles.includes(role)} onChange={() => setNu({ ...nu, roles: toggle(nu.roles, role) })} /> {ROLE_LABEL[role]}</label>)}</div>
-        <input value={nu.justification} placeholder="Justifikasi pembuatan akun" onChange={e => setNu({ ...nu, justification: e.target.value })} />
-        <div><button className="btn primary" disabled={userAct.busy || !nu.username.trim() || !nu.email.trim() || nu.password.length < 8 || !nu.roles.length || !nu.justification.trim()} onClick={() => userAct.run(async () => { await api("/admin/users", { body: nu }); setNu(emptyNew); }, "Pengguna dibuat.")}>Tambah pengguna</button></div>
-      </div>}
-    </section>
-    {admin && <section className="panel"><div className="between"><h2>Pemantauan job sistem</h2><button className="btn sm" onClick={reloadJobs}>Muat ulang</button></div>
-      {jobs ? <><p className="small">Outbox menunggu diproses: <b>{jobs.queue.outbox_pending}</b></p><button className="btn primary" disabled={busy} onClick={() => run(async () => { await api("/admin/jobs/outbox/run", { method: "POST", body: {} }); reloadJobs(); }, "Job outbox dimasukkan ke antrean worker.")}>Jalankan pemrosesan outbox</button>
-        <div className="tablewrap" style={{ marginTop: 12 }}><table className="data"><thead><tr><th>Event</th><th>Status</th><th>Percobaan</th><th>Dibuat</th></tr></thead><tbody>{jobs.recent.map((j: any) => <tr key={j.id}><td>{j.event_type}</td><td>{j.status}</td><td>{j.attempts}</td><td>{fmtTime(j.occurred_at)}</td></tr>)}</tbody></table></div></> : <Empty>Data job belum tersedia.</Empty>}
-    </section>}
-        {admin && <TaxonomyPanel ctx={ctx} />}
-    {metrics && <section className="panel"><h2>Metrik layanan</h2><p className="small muted">Uptime {Math.round(metrics.uptime_seconds / 60)} menit</p>
-      <ul className="list">{Object.entries(metrics.events).map(([k, v]) => <li key={k} className="between small"><span>{k}</span><b>{String(v)}</b></li>)}</ul>
-      <h3 style={{ fontSize: 15, marginTop: 10 }}>Endpoint tersibuk</h3>
-      <ul className="list">{Object.entries(metrics.routes).sort((a: any, b: any) => b[1].requests - a[1].requests).slice(0, 8).map(([k, v]: any) => <li key={k} className="between small"><span>{k}</span><span>{v.requests} req · {v.avg_ms} ms · {v.errors} error</span></li>)}</ul>
-    </section>}
-  </>;
+  const mine = rolesOf(ctx.me), admin = mine.includes("SYSTEM_ADMINISTRATOR"), people = mine.some(r => can(r, "user_admin_read")), metrics = mine.some(r => ["SYSTEM_ADMINISTRATOR", "INTERNAL_AUDITOR"].includes(r)), tabs = ([people && ["users", "Users"], ["settings", "Settings"], people && ["blocked", "Blocked approvals"], admin && ["labels", "Classification"], admin && ["jobs", "Background jobs"], metrics && ["metrics", "Service metrics"]] as (false | [Tab, string])[]).filter(Boolean) as [Tab, string][], [tab, setTab] = useState<Tab>(tabs[0][0]);
+  return <><PageHead title="Administration" intro="Accounts, settings, and system health. Every change needs a justification and is recorded in the audit trail." />{!admin && <Note>You can view this page. Only the System Administrator can make changes.</Note>}<section className="panel flush"><Tabs<Tab> value={tab} onChange={setTab} items={tabs} />{tab === "users" ? <Users ctx={ctx} admin={admin} /> : tab === "settings" ? <Settings ctx={ctx} admin={admin} /> : tab === "blocked" ? <SodBlocks ctx={ctx} admin={admin} /> : tab === "labels" ? <TaxonomyPanel ctx={ctx} /> : tab === "jobs" ? <Jobs ctx={ctx} /> : <Metrics ctx={ctx} />}</section></>;
+}
+function RolePicker({ value, onChange }: { value: Role[]; onChange: (v: Role[]) => void }) { return <fieldset><legend>Roles</legend><div className="checks">{ROLES.map(r => <Check key={r} on={value.includes(r)} onChange={() => onChange(value.includes(r) ? value.filter(x => x !== r) : [...value, r])}>{ROLE_LABEL[r]}</Check>)}</div></fieldset>; }
+function Users({ ctx, admin }: { ctx: Ctx; admin: boolean }) {
+  const [rows, reload, err] = useLoad<Account[]>(() => api("/admin/users"), [], ctx.notify), [q, setQ] = useState(""), [role, setRole] = useState(""), [edit, setEdit] = useState<Account | "new" | null>(null), { run } = useAction(ctx.notify, reload); if (!rows) return <Waiting what="users" err={err} retry={reload} />;
+  const of = (u: Account) => (u.roles || [u.role]) as Role[], list = rows.filter(u => (!role || of(u).includes(role as Role)) && (!q.trim() || `${u.username} ${u.email}`.toLowerCase().includes(q.trim().toLowerCase())));
+  const toggle = async (u: Account) => { const why = await ask({ title: u.is_active ? `Deactivate ${u.username}?` : `Activate ${u.username}?`, body: u.is_active ? "The user is signed out and can no longer sign in. Their records are kept and marked for reassignment." : "The user can sign in again with the same roles.", button: u.is_active ? "Deactivate" : "Activate", danger: u.is_active, reason: "Justification" }); if (why) run(() => api(`/admin/users/${u.id}`, { method: "PATCH", body: { is_active: !u.is_active, justification: why } }), u.is_active ? "Account deactivated." : "Account activated."); };
+  return <><div className="filters"><Text label="Search" value={q} onChange={setQ} placeholder="Username or email" /><Select label="Role" empty="All roles" value={role} onChange={setRole} options={ROLES.map(r => [r, ROLE_LABEL[r]])} />{admin && <button className="btn primary" onClick={() => setEdit("new")}>Add user</button>}</div>
+    <Table head={admin ? ["User", "Roles", "Status", "Action"] : ["User", "Roles", "Status"]} empty="No user matches." rows={list.map(u => ({ id: u.id, main: u.username, sub: <span className="break">{u.email}</span>, cells: [of(u).map(r => ROLE_LABEL[r]).join(", "), <Status s={u.is_active ? "ACTIVE" : "DISABLED"} text={u.is_active ? "Active" : "Inactive"} />, ...(admin ? [u.id === ctx.me.user_id ? "Your account" : <div className="acts"><button className="btn" onClick={() => setEdit(u)}>Change roles</button><button className="btn" onClick={() => toggle(u)}>{u.is_active ? "Deactivate" : "Activate"}</button></div>] : [])] }))} />
+    {edit && <Dialog title={edit === "new" ? "Add a user" : `Change the roles of ${edit.username}`} onClose={() => setEdit(null)}><UserForm ctx={ctx} user={edit === "new" ? null : edit} onDone={() => { setEdit(null); reload(); }} /></Dialog>}</>;
+}
+function UserForm({ ctx, user, onDone }: { ctx: Ctx; user: Account | null; onDone: () => void }) {
+  const [f, setF] = useState({ username: "", email: "", password: "", roles: (user ? user.roles || [user.role] : []) as Role[], justification: "" }), [miss, setMiss] = useState(false), { run, busy } = useAction(ctx.notify, onDone);
+  return <Form onSubmit={() => { if (!f.roles.length) { setMiss(true); return; } run(() => user ? api(`/admin/users/${user.id}`, { method: "PATCH", body: { roles: f.roles, justification: f.justification } }) : api("/admin/users", { body: f }), user ? "Roles updated." : "User added."); }}>{!user && <><Text label="Username" required value={f.username} onChange={username => setF({ ...f, username })} /><Text label="Email" required type="email" value={f.email} onChange={email => setF({ ...f, email })} /><Text label="Initial password" required type="password" value={f.password} onChange={password => setF({ ...f, password })} hint="At least 8 characters" /></>}
+    <RolePicker value={f.roles} onChange={roles => { setMiss(false); setF({ ...f, roles }); }} />{miss && <span className="err" role="alert">Choose at least one role.</span>}<Text label="Justification" required value={f.justification} onChange={justification => setF({ ...f, justification })} /><div><Submit busy={busy}>{user ? "Save roles" : "Add user"}</Submit></div></Form>;
+}
+function Settings({ ctx, admin }: { ctx: Ctx; admin: boolean }) {
+  const [rows, reload, err] = useLoad<any[]>(() => api("/config"), [], ctx.notify), [c, setC] = useState<any>(null), [v, setV] = useState(""), [why, setWhy] = useState(""), { run, busy } = useAction(ctx.notify, () => { setC(null); reload(); }); if (!rows) return <Waiting what="settings" err={err} retry={reload} />;
+  const name = (k: string) => SETTING[k]?.[0] || k;
+  return <><Table size={15} head={admin ? ["Setting", "Value", "Last change", "Action"] : ["Setting", "Value", "Last change"]} empty="There are no settings." rows={rows.map(x => ({ id: x.key, main: name(x.key), sub: SETTING[x.key]?.[1] || x.description, cells: [<><b>{x.value}</b><div className="small muted">Allowed: {x.min} to {x.max}{x.value !== x.default && `. Default: ${x.default}`}</div></>, x.updated_by ? <>{x.updated_by}<div className="small muted">{fmtTime(x.updated_at)}</div></> : "Never", ...(admin ? [<button className="btn" onClick={() => { setC(x); setV(String(x.value)); setWhy(""); }}>Change</button>] : [])] }))} />
+    {c && <Dialog title={name(c.key)} onClose={() => setC(null)}><Form onSubmit={() => run(() => api(`/config/${c.key}`, { method: "PUT", body: { value: Number(v), justification: why } }), "Setting updated.")}><p>{SETTING[c.key]?.[1] || c.description}</p><Text label="New value" required type="number" min={c.min} max={c.max} value={v} onChange={setV} hint={`From ${c.min} to ${c.max}`} /><Text label="Justification" required value={why} onChange={setWhy} /><div><Submit busy={busy}>Save setting</Submit></div></Form></Dialog>}</>;
+}
+/** Approvals without an eligible approver. The administrator reassigns them and never approves (FRD segregation of duties). */
+function SodBlocks({ ctx, admin }: { ctx: Ctx; admin: boolean }) {
+  const [rows, reload, err] = useLoad<any[]>(() => api("/admin/sod-blocks"), [], ctx.notify), [b, setB] = useState<any>(null), [who, setWho] = useState(""), [why, setWhy] = useState(""), { run, busy } = useAction(ctx.notify, () => { setB(null); reload(); }); if (!rows) return <Waiting what="approvals" err={err} retry={reload} />;
+  return <><Table head={["Record", "Prepared by", "Status", "Action"]} empty={<><b>No approval is blocked</b>An approval appears here when everyone who could approve it also prepared it, or is inactive.</>} rows={rows.map(x => ({ id: x.id, main: words(x.object_type), sub: <><span className="mono">{x.object_id.slice(0, 8)}</span>, {fmtTime(x.created_at)}{x.assigned_checker && <div>Reassigned to {x.assigned_checker}: {x.justification}</div>}</>, cells: [x.makers.join(", "), <Status s={x.state} />, admin && x.state === "BLOCKED_SOD" ? x.eligible.length ? <button className="btn" onClick={() => { setB(x); setWho(""); setWhy(""); }}>Reassign</button> : "No eligible approver. Add or activate a user with an approver role." : "None"] }))} />
+    {b && <Dialog title="Reassign this approval" onClose={() => setB(null)}><Form onSubmit={() => run(() => api(`/admin/sod-blocks/${b.id}/reassign`, { body: { checker_id: who, justification: why } }), "Approval reassigned.")}><Select label="New approver" required value={who} onChange={setWho} options={b.eligible.map((u: any) => [u.id, u.username])} /><Text label="Justification" required value={why} onChange={setWhy} /><div><Submit busy={busy}>Reassign</Submit></div></Form></Dialog>}</>;
+}
+function Jobs({ ctx }: { ctx: Ctx }) {
+  const [d, reload, err] = useLoad<any>(() => api("/admin/jobs"), [], ctx.notify), { run, busy } = useAction(ctx.notify, reload); if (!d) return <Waiting what="jobs" err={err} retry={reload} />;
+  return <><div className="between" style={{ padding: "16px 24px" }}><p>{d.queue.outbox_pending ? `${plural(d.queue.outbox_pending, "event")} waiting to be processed.` : "No event is waiting."}</p><span className="acts"><button className="btn" onClick={reload}>Refresh</button><button className="btn" disabled={busy} onClick={() => run(() => api("/admin/jobs/outbox/run", { method: "POST", body: {} }), "Processing started.")}>Process now</button></span></div><Table head={["Event", "Attempts", "Created", "Status"]} empty="No event is recorded yet." rows={d.recent.map((j: any) => ({ id: j.id, main: words(j.event_type), cells: [j.attempts, fmtTime(j.occurred_at), <Status s={j.status} />] }))} /></>;
+}
+function Metrics({ ctx }: { ctx: Ctx }) {
+  const [d, reload, err] = useLoad<any>(() => api("/metrics"), [], ctx.notify); if (!d) return <Waiting what="metrics" err={err} retry={reload} />;
+  return <><div style={{ padding: "16px 24px" }}><Facts rows={[["Running for", `${Math.round(d.uptime_seconds / 60)} minutes`], ...Object.entries(d.events).map(([k, v]) => [words(k), String(v)] as [string, string])]} />{!Object.keys(d.routes).length && <Empty>No request yet.</Empty>}</div><Table size={8} head={["Endpoint", "Requests", "Average time", "Errors"]} empty="No request is recorded yet." rows={Object.entries(d.routes).sort((a: any, b: any) => b[1].requests - a[1].requests).map(([k, v]: any) => ({ id: k, main: <span className="mono break">{k}</span>, cells: [v.requests, `${v.avg_ms} ms`, v.errors] }))} /></>;
 }

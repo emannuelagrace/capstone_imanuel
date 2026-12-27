@@ -41,7 +41,7 @@ def test_end_to_end(client):
     ctl = client.post(f"{P}/compliance/controls", headers=officer,
                       json={"title": "Kontrol pelaporan", "owner_id": owner_id}).json()["data"]["id"]
     blocked = client.post(f"{P}/compliance/obligations/{ob}/controls/{ctl}", headers=officer)
-    assert blocked.status_code == 409 and blocked.json()["error_code"] == "AI_DRAFT_BLOCKED"
+    assert blocked.status_code == 409 and blocked.json()["error_code"] == "OBLIGATION_NOT_VALIDATED"
 
     # 7-8 validasi (officer = maker) & persetujuan; officer tidak boleh menyetujui sendiri
     # E8.3: draf berkeyakinan rendah (aturan = 0.6 < ai.confidence_floor 0.7) wajib dikonfirmasi telah ditinjau

@@ -4,19 +4,19 @@ import json
 import uuid
 from typing import Optional
 
-import time
-
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from app.platform.auth import create_token, current_user, hash_password, verify_password
-from app.platform.governance import audit
-from app.platform.models import AppUser, AuditEvent, Config, Outbox
+from app.platform.auth import (create_token, current_user, hash_password, needs_rehash, open_session, revoke_sessions,
+                               rotate_session, verify_password)
+from app.platform.governance import audit, eligible_checkers
+from app.platform.models import AppUser, AuditEvent, Config, Notification, Outbox, SodBlock, UserSession
+from app.platform.notify import notify
 from app.platform.permissions import require
 from app.shared import rbac_matrix as rbac
 from app.shared.database import get_db
@@ -24,6 +24,7 @@ from app.shared.errors import AppError
 from app.shared.schemas import ResponseWrapper
 from app.shared.vocabularies import AppRole
 from app.shared.masking import mask_any
+from app.shared.observability import client_ip, request_session_id
 
 router = APIRouter(tags=["platform"])
 
@@ -33,38 +34,75 @@ class LoginRequest(BaseModel):
     password: str
 
 
-_failed: dict[str, list[float]] = {}
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+def _login_payload(user: AppUser, session: UserSession, refresh_token: str) -> dict:
+    from app.shared.config import settings
+    roles = user.roles or [user.role]
+    return {"access_token": create_token(user, session.id), "refresh_token": refresh_token,
+            "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, "role": user.role, "roles": roles,
+            "username": user.username, "user_id": str(user.id)}
 
 
 @router.post("/auth/login", response_model=ResponseWrapper[dict])
 def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    """Pembatasan laju: percobaan gagal per (akun, IP) per 60 detik (auth.max_failed_logins_per_minute)."""
+    """FR-GOV-001: 5 kegagalan berturut-turut mengunci akun 15 menit (auth.lockout_threshold / auth.lockout_minutes).
+    Hitungan disimpan di database, jadi berlaku untuk semua proses API. Login berhasil maupun gagal diaudit."""
     from app.platform.config_service import get_value
     from app.shared.observability import count_event
-    key = f"{body.username.lower()}|{request.client.host if request.client else '-'}"
-    now_ts = time.time()
-    recent = [t for t in _failed.get(key, []) if now_ts - t < 60]
-    if len(recent) >= int(get_value(db, "auth.max_failed_logins_per_minute")):
-        count_event("login_rate_limited")
-        raise AppError(429, "TOO_MANY_ATTEMPTS", "Terlalu banyak percobaan login gagal; coba lagi dalam 1 menit")
-    user = db.scalar(select(AppUser).where(AppUser.username == body.username))
+    user = db.scalar(select(AppUser).where(AppUser.username == body.username).with_for_update())
+    now = datetime.now(timezone.utc)
+    if user and user.locked_until and user.locked_until > now:
+        count_event("login_locked")
+        minutes = int((user.locked_until - now).total_seconds() // 60) + 1
+        raise AppError(429, "ACCOUNT_LOCKED", f"Akun dikunci karena login gagal berulang; coba lagi dalam {minutes} menit")
     if not user or not user.is_active or not verify_password(body.password, user.hashed_password):
-        recent.append(now_ts)
-        _failed[key] = recent
         count_event("login_failed")
+        reason = "UNKNOWN_USER" if not user else "ACCOUNT_DISABLED" if not user.is_active else "BAD_PASSWORD"
         db.add(AuditEvent(actor_type="SYSTEM", action="LOGIN_FAILURE", object_type="auth",  # nama event sesuai FRD FR-GOV-001
-                          after_state={"username": body.username[:64]}, correlation_id=uuid.uuid4()))
+                          object_id=user.id if user else None, after_state={"username": body.username[:64], "reason": reason},
+                          correlation_id=uuid.uuid4()))
+        if user and user.is_active:
+            user.failed_logins = (user.failed_logins or 0) + 1
+            if user.failed_logins >= int(get_value(db, "auth.lockout_threshold")):
+                user.failed_logins = 0
+                user.locked_until = now + timedelta(minutes=int(get_value(db, "auth.lockout_minutes")))
+                db.add(AuditEvent(actor_type="SYSTEM", action="ACCOUNT_LOCKED", object_type="auth", object_id=user.id,
+                                  after_state={"username": user.username, "locked_until": user.locked_until.isoformat()},
+                                  correlation_id=uuid.uuid4()))
         db.commit()
         raise AppError(401, "BAD_CREDENTIALS", "Username atau password salah")
-    _failed.pop(key, None)
+    user.failed_logins, user.locked_until = 0, None
+    if needs_rehash(user.hashed_password):  # hash PBKDF2 lama dinaikkan ke Argon2id tanpa mengganggu pengguna
+        user.hashed_password = hash_password(body.password)
+    session, refresh = open_session(db, user, client_ip(request), (request.headers.get("user-agent") or "")[:300] or None)
     count_event("login_success")
-    # FR-GOV-001 BR-2: login yang berhasil juga diaudit (bukan hanya yang gagal)
     db.add(AuditEvent(actor_type="USER", actor_id=user.id, action="LOGIN_SUCCESS", object_type="auth",
-                      object_id=user.id, correlation_id=uuid.uuid4()))
+                      object_id=user.id, session_id=session.id, correlation_id=uuid.uuid4()))
     db.commit()
-    roles = user.roles or [user.role]
-    return ResponseWrapper(data={"access_token": create_token(user), "role": user.role, "roles": roles,
-                                 "username": user.username, "user_id": str(user.id)})
+    return ResponseWrapper(data=_login_payload(user, session, refresh))
+
+
+@router.post("/auth/refresh", response_model=ResponseWrapper[dict])
+def refresh(body: RefreshRequest, db: Session = Depends(get_db)):
+    """Tukar refresh token (sekali pakai) dengan token akses dan refresh token baru."""
+    user, session, token = rotate_session(db, body.refresh_token)
+    db.commit()
+    return ResponseWrapper(data=_login_payload(user, session, token))
+
+
+@router.post("/auth/logout", response_model=ResponseWrapper[dict])
+def logout(db: Session = Depends(get_db), user: AppUser = Depends(current_user)):
+    """Akhiri sesi ini; token akses dan refresh token-nya langsung tidak berlaku."""
+    sid = request_session_id.get()
+    s = db.get(UserSession, uuid.UUID(sid)) if sid else None
+    if s and s.user_id == user.id and not s.revoked_at:
+        s.revoked_at, s.revoke_reason = datetime.now(timezone.utc), "LOGOUT"
+    audit(db, user.id, "LOGOUT", "auth", user.id)
+    db.commit()
+    return ResponseWrapper(data={"logged_out": True})
 
 
 @router.get("/auth/me", response_model=ResponseWrapper[dict])
@@ -149,7 +187,7 @@ def _active_admins(db: Session) -> int:
 
 
 # Kewajiban berstatus ini wajib punya pemilik (CHECK ck_active_needs_owner di database)
-_OWNER_REQUIRED_STATES = ("ACTIVE", "PENDING_APPROVAL")
+_OWNER_REQUIRED_STATES = ("ACTIVE", "PENDING_APPROVAL", "PENDING_EFFECTIVE")
 
 
 def _orphaned_assignments(db: Session, uid) -> list[dict]:
@@ -163,12 +201,18 @@ def _orphaned_assignments(db: Session, uid) -> list[dict]:
                                 (Finding, Finding.owner_id, "finding"),
                                 (RemediationAction, RemediationAction.owner_id, "remediation_action")):
         keep = model is Obligation
+        if model is Control:  # kontrol tanpa pemilik tidak boleh berstatus aktif (BR-RCM-002-1)
+            for c in db.scalars(select(Control).where(Control.owner_id == uid, Control.lifecycle_state == "ACTIVE")):
+                c.lifecycle_state = "DRAFT"
         for obj in db.scalars(select(model).where(field == uid)).all():
             must_keep = keep and obj.state in _OWNER_REQUIRED_STATES
             found.append({"object_type": label, "object_id": str(obj.id), "owner_cleared": not must_keep,
                           "needs_reassignment": True})
             if not must_keep:
                 obj.owner_id = None
+            if model is Obligation:  # FR-AOM-007 (b): muncul di dasbor sebagai kesenjangan tata kelola
+                obj.flags = sorted(set(obj.flags or []) | {"OWNER_VACANT"})
+                audit(db, None, "OBLIGATION_OWNER_VACANT", "obligation", obj.id, after={"previous_owner_id": str(uid)})
     db.flush()
     return found
 
@@ -246,9 +290,13 @@ def admin_update_user(uid: str, body: UserUpdateIn, db: Session = Depends(get_db
     orphaned = []
     if active_changed:
         u.is_active = new_active; changed["is_active"] = new_active
-        if not new_active: orphaned = _orphaned_assignments(db, u.id)
+        if not new_active:
+            orphaned = _orphaned_assignments(db, u.id)
+            revoke_sessions(db, u.id, "ACCOUNT_DISABLED")
     if body.password:
         u.hashed_password = hash_password(_check_password(body.password)); changed["password"] = "diatur ulang"
+        revoke_sessions(db, u.id, "PASSWORD_RESET")
+        u.failed_logins, u.locked_until = 0, None
     if not changed: raise AppError(422, "NO_CHANGE", "Tidak ada perubahan")
     reason = (body.justification or "").strip()
     if roles_changed:
@@ -301,7 +349,8 @@ SYSTEM_OBJECT_TYPES = {"auth", "config", "app_user", "audit_event", "system_job"
 
 
 def _audit_query(db: Session, user: AppUser, limit: int, object_type: Optional[str], object_id: Optional[str],
-                 action: Optional[str], actor: Optional[str]):
+                 action: Optional[str], actor: Optional[str], date_from: Optional[date] = None,
+                 date_to: Optional[date] = None, before_id: Optional[int] = None):
     """FR-GOV-005 + matriks RBAC (baris 'Jejak audit'): IA/LR/CM membaca semua; Analis & Pejabat hanya event miliknya
     (R/own); Administrator hanya event sistem (R/system); Pemilik Kontrol & Eksekutif tidak punya akses."""
     roles = user.roles or [user.role]
@@ -321,6 +370,12 @@ def _audit_query(db: Session, user: AppUser, limit: int, object_type: Optional[s
             stmt = stmt.where(AuditEvent.object_id == uuid.UUID(object_id))
         except ValueError:
             raise AppError(422, "BAD_ID", "object_id bukan UUID valid")
+    if date_from:
+        stmt = stmt.where(AuditEvent.occurred_at >= date_from)
+    if date_to:
+        stmt = stmt.where(AuditEvent.occurred_at < date_to + timedelta(days=1))
+    if before_id:  # paginasi: halaman berikutnya = event dengan id lebih kecil
+        stmt = stmt.where(AuditEvent.id < before_id)
     if action:
         stmt = stmt.where(AuditEvent.action.ilike(f"%{action}%"))
     if actor:
@@ -331,33 +386,108 @@ def _audit_query(db: Session, user: AppUser, limit: int, object_type: Optional[s
              "actor": names.get(str(r.actor_id), "SYSTEM") if r.actor_id else "SYSTEM", "actor_type": r.actor_type,
              "action": r.action, "object_type": r.object_type,
              "object_id": str(r.object_id) if r.object_id else None, "before": r.before_state, "after": r.after_state,
-             "correlation_id": str(r.correlation_id), "occurred_at": r.occurred_at.isoformat()} for r in rows]
+             "correlation_id": str(r.correlation_id), "occurred_at": r.occurred_at.isoformat(), "reason": r.reason,
+             "object_version": r.object_version, "ip": str(r.ip) if r.ip else None,
+             "session_id": str(r.session_id) if r.session_id else None, "user_agent": r.user_agent,
+             "triggering_event_id": str(r.triggering_event_id) if r.triggering_event_id else None} for r in rows]
 
 
 @router.get("/audit", response_model=ResponseWrapper[list])
 def audit_log(limit: int = 200, object_type: Optional[str] = None, object_id: Optional[str] = None,
-              action: Optional[str] = None, actor: Optional[str] = None,
+              action: Optional[str] = None, actor: Optional[str] = None, date_from: Optional[date] = None,
+              date_to: Optional[date] = None, before_id: Optional[int] = None,
               db: Session = Depends(get_db), user: AppUser = Depends(current_user)):
-    return ResponseWrapper(data=_audit_query(db, user, limit, object_type, object_id, action, actor))
+    return ResponseWrapper(data=_audit_query(db, user, limit, object_type, object_id, action, actor, date_from, date_to,
+                                             before_id))
 
 
 @router.get("/audit/export")
 def audit_export(limit: int = 1000, object_type: Optional[str] = None, object_id: Optional[str] = None,
-                 action: Optional[str] = None, actor: Optional[str] = None,
+                 action: Optional[str] = None, actor: Optional[str] = None, date_from: Optional[date] = None,
+                 date_to: Optional[date] = None,
                  db: Session = Depends(get_db), user: AppUser = Depends(current_user)):
-    rows = _audit_query(db, user, limit, object_type, object_id, action, actor)
+    rows = _audit_query(db, user, limit, object_type, object_id, action, actor, date_from, date_to)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["id", "occurred_at", "actor", "action", "object_type", "object_id", "before", "after", "correlation_id"])
+    w.writerow(["id", "occurred_at", "actor", "action", "object_type", "object_id", "before", "after", "correlation_id",
+                "reason", "object_version", "ip", "session_id", "triggering_event_id"])
     for r in rows:
         w.writerow([r["id"], r["occurred_at"], r["actor"], r["action"], r["object_type"], r["object_id"],
                     json.dumps(mask_any(r["before"]), ensure_ascii=False) if r["before"] else "",
-                    json.dumps(mask_any(r["after"]), ensure_ascii=False) if r["after"] else "", r["correlation_id"]])
+                    json.dumps(mask_any(r["after"]), ensure_ascii=False) if r["after"] else "", r["correlation_id"],
+                    r["reason"] or "", r["object_version"] or "", r["ip"] or "", r["session_id"] or "", r["triggering_event_id"] or ""])
     db.add(AuditEvent(actor_type="USER", actor_id=user.id, action="AUDIT_EXPORTED", object_type="audit_event",
                       after_state={"rows": len(rows)}, correlation_id=uuid.uuid4()))
     db.commit()
     return Response(content=buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="rcip_audit_trail.csv"'})
+
+
+# ---------- notifikasi milik pengguna yang login ----------
+@router.get("/notifications", response_model=ResponseWrapper[dict])
+def my_notifications(unread_only: bool = False, limit: int = 50, db: Session = Depends(get_db),
+                     user: AppUser = Depends(current_user)):
+    stmt = select(Notification).where(Notification.user_id == user.id)
+    if unread_only:
+        stmt = stmt.where(Notification.read_at.is_(None))
+    rows = db.scalars(stmt.order_by(Notification.created_at.desc()).limit(min(max(limit, 1), 200))).all()
+    unread = db.scalar(select(func.count()).select_from(Notification).where(Notification.user_id == user.id,
+                                                                            Notification.read_at.is_(None))) or 0
+    return ResponseWrapper(data={"unread": unread, "items": [
+        {"id": str(n.id), "kind": n.kind, "title": n.title, "body": n.body, "link": n.link,
+         "created_at": n.created_at.isoformat(), "read_at": n.read_at.isoformat() if n.read_at else None} for n in rows]})
+
+
+@router.post("/notifications/read", response_model=ResponseWrapper[dict])
+def mark_read(notification_id: Optional[uuid.UUID] = None, db: Session = Depends(get_db), user: AppUser = Depends(current_user)):
+    """Tandai satu notifikasi (atau semuanya bila notification_id kosong) sebagai sudah dibaca."""
+    q = db.query(Notification).filter(Notification.user_id == user.id, Notification.read_at.is_(None))
+    if notification_id:
+        q = q.filter(Notification.id == notification_id)
+    n = q.update({"read_at": datetime.now(timezone.utc)}, synchronize_session=False)
+    db.commit()
+    return ResponseWrapper(data={"marked": n})
+
+
+# ---------- BLOCKED_SOD: hanya dialihkan ke penyetuju lain yang memenuhi syarat, tidak ada override ----------
+class SodReassignIn(BaseModel):
+    checker_id: uuid.UUID
+    justification: str
+
+
+@router.get("/admin/sod-blocks", response_model=ResponseWrapper[list])
+def list_sod_blocks(db: Session = Depends(get_db), _: AppUser = Depends(require("user_admin", "R"))):
+    names = {str(u.id): u.username for u in db.scalars(select(AppUser))}
+    return ResponseWrapper(data=[{
+        "id": str(b.id), "object_type": b.object_type, "object_id": str(b.object_id), "capability": b.capability,
+        "makers": [names.get(m, m) for m in b.maker_ids or []], "state": b.state,
+        "assigned_checker": names.get(str(b.assigned_checker_id)) if b.assigned_checker_id else None,
+        "created_at": b.created_at.isoformat(), "justification": b.justification,
+        "eligible": [{"id": str(u.id), "username": u.username} for u in eligible_checkers(db, b.capability, b.maker_ids or [])]
+        if b.state == "BLOCKED_SOD" else []}
+        for b in db.scalars(select(SodBlock).order_by(SodBlock.created_at.desc()).limit(200))])
+
+
+@router.post("/admin/sod-blocks/{bid}/reassign", response_model=ResponseWrapper[dict])
+def reassign_sod_block(bid: uuid.UUID, body: SodReassignIn, db: Session = Depends(get_db),
+                       user: AppUser = Depends(require("user_admin", "U"))):
+    b = db.get(SodBlock, bid)
+    if b is None:
+        raise AppError(404, "NOT_FOUND", "Blokir pemisahan tugas tidak ditemukan")
+    if b.state != "BLOCKED_SOD":
+        raise AppError(409, "INVALID_STATE", f"Blokir berstatus {b.state}")
+    if not body.justification.strip():
+        raise AppError(422, "JUSTIFICATION_REQUIRED", "Pengalihan wajib disertai justifikasi")
+    if str(body.checker_id) not in {str(u.id) for u in eligible_checkers(db, b.capability, b.maker_ids or [])}:
+        raise AppError(422, "CHECKER_NOT_ELIGIBLE", "Pengguna ini tidak berwenang menyetujui atau ikut membuat objek tersebut")
+    b.state, b.assigned_checker_id, b.resolved_by = "REASSIGNED", body.checker_id, user.id
+    b.justification, b.resolved_at = body.justification.strip(), datetime.now(timezone.utc)
+    audit(db, user.id, "SOD_REASSIGNED", b.object_type, b.object_id,
+          after={"checker_id": str(body.checker_id), "justification": b.justification})
+    notify(db, [body.checker_id], "APPROVAL_REQUESTED", "Persetujuan dialihkan kepada Anda", b.justification,
+           object_type=b.object_type, object_id=b.object_id)
+    db.commit()
+    return ResponseWrapper(data={"id": str(b.id), "state": b.state})
 
 
 # ---------- FR-GOV-007 konfigurasi runtime ----------

@@ -47,6 +47,43 @@ class OrganisationProfile(Base):
     business_lines = Column(JSONB, nullable=False, default=list)
     attributes = Column(JSONB, nullable=False, default=dict)  
     version = Column(Integer, nullable=False, default=1)
+    is_default = Column(Boolean, nullable=False, default=False)   # profil yang dipakai bila tidak dipilih (Q-02: ≥ 2 profil)
+
+
+class OrganisationProfileVersion(Base):
+    """Riwayat versi profil: usulan Pejabat Kepatuhan → disetujui Manajer. Versi lama tidak pernah ditimpa."""
+    __tablename__ = "organisation_profile_version"
+    __table_args__ = S
+    id = Column(U(), primary_key=True, default=uuid.uuid4)
+    profile_id = Column(U(), ForeignKey("compliance.organisation_profile.id", ondelete="RESTRICT"), nullable=False)
+    version = Column(Integer, nullable=False)
+    snapshot = Column(JSONB, nullable=False)
+    state = Column(String, nullable=False, default="PENDING_APPROVAL")  # PENDING_APPROVAL | APPROVED | REJECTED
+    justification = Column(Text)
+    changed_fields = Column(JSONB, nullable=False, default=list)
+    proposed_by = Column(U(), ForeignKey("platform.app_user.id"))
+    proposed_at = Column(DateTime(timezone=True), default=_now)
+    decided_by = Column(U(), ForeignKey("platform.app_user.id"))
+    decided_at = Column(DateTime(timezone=True))
+    decision_reason = Column(Text)
+
+
+class ApplicabilityCriterion(Base):
+    """Kriteria keberlakuan yang dapat dievaluasi mesin terhadap profil. Hasilnya SARAN, bukan keputusan."""
+    __tablename__ = "applicability_criterion"
+    __table_args__ = S
+    id = Column(U(), primary_key=True, default=uuid.uuid4)
+    document_id = Column(U(), ForeignKey("corpus.document.id", ondelete="CASCADE"))  # kosong = berlaku untuk semua dokumen
+    name = Column(String, nullable=False)
+    field = Column(String, nullable=False)      # entity_type | licenses | business_lines | attributes.<nama>
+    operator = Column(String, nullable=False)   # IN | NOT_IN | CONTAINS_ANY | EXISTS
+    values = Column(JSONB, nullable=False, default=list)
+    outcome = Column(String, nullable=False)
+    priority = Column(Integer, nullable=False, default=100)
+    is_active = Column(Boolean, nullable=False, default=True)
+    citation_provision_version_id = Column(U(), ForeignKey("corpus.provision_version.id"))
+    created_by = Column(U(), ForeignKey("platform.app_user.id"))
+    created_at = Column(DateTime(timezone=True), default=_now)
 
 
 class ApplicabilityDecision(Base):
@@ -74,6 +111,7 @@ class ApplicabilityDecision(Base):
     review_target_date = Column(Date)
     suggested_value = Column(String)
     superseded_by = Column(U(), ForeignKey("compliance.applicability_decision.id"))
+    last_editor_id = Column(U(), ForeignKey("platform.app_user.id"))   # penyunting terakhir (pemisahan tugas)
 
 
 class Obligation(Base):
@@ -108,7 +146,61 @@ class Obligation(Base):
     prohibited_actions = Column(JSONB, nullable=False, default=list)
     condition_text = Column(Text)
     reporting_recipient = Column(String)
-    materiality = Column(String)
+    materiality = Column(String)                                    # HIGH | MEDIUM | LOW, ditetapkan manusia
+    # ---- field FRD §11.3 (migrasi 022)
+    supporting_citation_ids = Column(JSONB, nullable=False, default=list)
+    citation_unit = Column(String)                                  # mis. "ayat (1)/huruf a" di dalam pasal yang disitasi
+    deadline_type = Column(String)                                  # ABSOLUTE_DATE | RELATIVE_TO_EVENT | PERIODIC | NONE
+    deadline_date = Column(Date)
+    response_window = Column(String)                                # mis. "24 jam"
+    trigger_condition = Column(Text)
+    effective_date = Column(Date)
+    sunset_date = Column(Date)
+    obligation_character = Column(String)
+    sanction_reference = Column(Text)
+    notes = Column(Text)
+    flags = Column(JSONB, nullable=False, default=list)             # DEADLINE_UNPARSED | OWNER_VACANT
+    ai_original_snapshot = Column(JSONB)                            # draf AI apa adanya, tetap ada setelah disunting
+    last_editor_id = Column(U(), ForeignKey("platform.app_user.id"))
+    superseded_by = Column(U(), ForeignKey("compliance.obligation.id"))
+    retired_reason = Column(Text)
+
+
+class ObligationOccurrence(Base):
+    """Satu kemunculan (tenggat) dari kewajiban aktif, FR-AOM-008."""
+    __tablename__ = "obligation_occurrence"
+    __table_args__ = S
+    id = Column(U(), primary_key=True, default=uuid.uuid4)
+    obligation_id = Column(U(), ForeignKey("compliance.obligation.id", ondelete="RESTRICT"), nullable=False)
+    due_date = Column(Date, nullable=False)
+    period_label = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="UPCOMING")   # UPCOMING | DUE | OVERDUE | MET | NOT_MET
+    evidence_id = Column(U(), ForeignKey("compliance.evidence.id"))
+    note = Column(Text)
+    flags = Column(JSONB, nullable=False, default=list)
+    decided_by = Column(U(), ForeignKey("platform.app_user.id"))
+    decided_at = Column(DateTime(timezone=True))
+    created_at = Column(DateTime(timezone=True), default=_now)
+
+
+class OwnershipHistory(Base):
+    """Riwayat kepemilikan kewajiban/kontrol berbatas waktu; periode lama ditutup, tidak pernah ditimpa."""
+    __tablename__ = "ownership_history"
+    __table_args__ = S
+    id = Column(U(), primary_key=True, default=uuid.uuid4)
+    object_type = Column(String, nullable=False)   # obligation | control
+    object_id = Column(U(), nullable=False)
+    owner_id = Column(U(), ForeignKey("platform.app_user.id"), nullable=False)
+    assigned_by = Column(U(), ForeignKey("platform.app_user.id"))
+    effective_from = Column(DateTime(timezone=True), default=_now)
+    effective_to = Column(DateTime(timezone=True))
+    acknowledged_at = Column(DateTime(timezone=True))
+    declined_at = Column(DateTime(timezone=True))
+    decline_reason = Column(Text)
+    approved_by = Column(U(), ForeignKey("platform.app_user.id"))
+    approved_at = Column(DateTime(timezone=True))
+    reassignment_reason = Column(Text)
+    escalated_at = Column(DateTime(timezone=True))
 
 
 class Risk(Base):
@@ -117,8 +209,16 @@ class Risk(Base):
     id = Column(U(), primary_key=True, default=uuid.uuid4)
     obligation_id = Column(U(), ForeignKey("compliance.obligation.id", ondelete="RESTRICT"), nullable=False)
     title = Column(String, nullable=False)
-    severity = Column(String, nullable=False, default="MEDIUM")
+    severity = Column(String, nullable=False, default="MEDIUM")   # peringkat inheren, diturunkan dari likelihood × impact
     origin = Column(String, nullable=False, default="HUMAN")
+    description = Column(Text)
+    category = Column(String)
+    likelihood = Column(String)
+    impact = Column(String)
+    residual_rating = Column(String)
+    owner_id = Column(U(), ForeignKey("platform.app_user.id"))
+    state = Column(String, nullable=False, default="ACTIVE")       # ACTIVE | RETIRED
+    retired_reason = Column(Text)
 
 
 class Control(Base):
@@ -132,6 +232,15 @@ class Control(Base):
     origin = Column(String, nullable=False, default="HUMAN")
     review_state = Column(String, nullable=False, default="APPROVED")   # PROPOSED | APPROVED
     reviewed_by = Column(U(), ForeignKey("platform.app_user.id"))
+    description = Column(Text)
+    control_type = Column(String)            # PREVENTIVE | DETECTIVE | CORRECTIVE
+    automation_level = Column(String)        # MANUAL | SEMI_AUTOMATED | AUTOMATED
+    frequency = Column(String)
+    responsible_function = Column(String)
+    expected_evidence_type = Column(String)  # menggerakkan templat permintaan bukti (BR-RCM-002-3)
+    procedure_reference = Column(String)
+    lifecycle_state = Column(String, nullable=False, default="ACTIVE")   # DRAFT | ACTIVE | RETIRED
+    retired_reason = Column(Text)
 
 
 class ObligationControlMap(Base):
@@ -139,6 +248,26 @@ class ObligationControlMap(Base):
     __table_args__ = S
     obligation_id = Column(U(), ForeignKey("compliance.obligation.id", ondelete="RESTRICT"), primary_key=True)
     control_id = Column(U(), ForeignKey("compliance.control.id", ondelete="RESTRICT"), primary_key=True)
+    coverage = Column(String, nullable=False, default="FULL")      # FULL | PARTIAL (NONE = compliance.uncontrolled_gap)
+    rationale = Column(Text)
+    gap_description = Column(Text)                                  # wajib bila PARTIAL
+    state = Column(String, nullable=False, default="CONFIRMED")     # CONFIRMED | REVIEW_REQUIRED | RETIRED
+    confirmed_by = Column(U(), ForeignKey("platform.app_user.id"))
+    confirmed_at = Column(DateTime(timezone=True), default=_now)
+
+
+class UncontrolledGap(Base):
+    """Kesenjangan tanpa kontrol yang dicatat eksplisit (cakupan NONE) beserta pemilik, target, dan temuannya."""
+    __tablename__ = "uncontrolled_gap"
+    __table_args__ = S
+    obligation_id = Column(U(), ForeignKey("compliance.obligation.id", ondelete="RESTRICT"), primary_key=True)
+    rationale = Column(Text, nullable=False)
+    owner_id = Column(U(), ForeignKey("platform.app_user.id"), nullable=False)
+    target_date = Column(Date, nullable=False)
+    finding_id = Column(U(), ForeignKey("compliance.finding.id"))
+    recorded_by = Column(U(), ForeignKey("platform.app_user.id"), nullable=False)
+    recorded_at = Column(DateTime(timezone=True), default=_now)
+
 
 class ObligationRiskMap(Base):
     __tablename__ = "obligation_risk_map"
@@ -171,6 +300,64 @@ class Evidence(Base):
     reviewed_at = Column(DateTime(timezone=True))
     review_rationale = Column(String)
     ai_review = Column(JSONB)
+    request_id = Column(U(), ForeignKey("compliance.evidence_request.id"))
+    evidence_type = Column(String)
+    period_start = Column(Date)
+    period_end = Column(Date)
+    source_system = Column(String)
+    valid_until = Column(Date)
+    is_synthetic = Column(Boolean, nullable=False, default=False)
+    supersedes_id = Column(U(), ForeignKey("compliance.evidence.id"))
+
+
+class AssessmentCampaign(Base):
+    """Kampanye asesmen FR-CAS-001/004: ruang lingkup diresolusi menjadi daftar kontrol konkret dan dibekukan saat dimulai."""
+    __tablename__ = "assessment_campaign"
+    __table_args__ = S
+    id = Column(U(), primary_key=True, default=uuid.uuid4)
+    name = Column(String, nullable=False)
+    period_start = Column(Date, nullable=False)
+    period_end = Column(Date, nullable=False)
+    assessment_type = Column(String, nullable=False)   # DESIGN_ONLY | OPERATING_EFFECTIVENESS | BOTH
+    scope_definition = Column(JSONB, nullable=False, default=dict)
+    resolved_control_ids = Column(JSONB, nullable=False, default=list)
+    basis_versions = Column(JSONB, nullable=False, default=dict)
+    scope_changes = Column(JSONB, nullable=False, default=list)
+    state = Column(String, nullable=False, default="PLANNED")
+    cycle = Column(Integer, nullable=False, default=1)
+    reopened_from = Column(U(), ForeignKey("compliance.assessment_campaign.id"))
+    summary_snapshot = Column(JSONB)
+    returned_reason = Column(Text)
+    created_by = Column(U(), ForeignKey("platform.app_user.id"), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_now)
+    started_at = Column(DateTime(timezone=True))
+    submitted_by = Column(U(), ForeignKey("platform.app_user.id"))
+    submitted_at = Column(DateTime(timezone=True))
+    signed_off_by = Column(U(), ForeignKey("platform.app_user.id"))
+    signed_off_at = Column(DateTime(timezone=True))
+
+
+class EvidenceRequest(Base):
+    """Permintaan bukti FR-EVR-001: satu pemilik akuntabel dan satu tanggal jatuh tempo."""
+    __tablename__ = "evidence_request"
+    __table_args__ = S
+    id = Column(U(), primary_key=True, default=uuid.uuid4)
+    control_id = Column(U(), ForeignKey("compliance.control.id", ondelete="RESTRICT"), nullable=False)
+    campaign_id = Column(U(), ForeignKey("compliance.assessment_campaign.id"))
+    occurrence_id = Column(U(), ForeignKey("compliance.obligation_occurrence.id"))
+    description = Column(Text, nullable=False)
+    expected_type = Column(String, nullable=False)
+    period_start = Column(Date)
+    period_end = Column(Date)
+    owner_id = Column(U(), ForeignKey("platform.app_user.id"), nullable=False)
+    due_date = Column(Date, nullable=False)
+    state = Column(String, nullable=False, default="REQUESTED")
+    override_reason = Column(Text)
+    unavailable_reason = Column(Text)
+    finding_id = Column(U(), ForeignKey("compliance.finding.id"))
+    escalated_at = Column(DateTime(timezone=True))
+    created_by = Column(U(), ForeignKey("platform.app_user.id"), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_now)
 
 
 class Assessment(Base):
@@ -188,11 +375,6 @@ class Assessment(Base):
     next_review_date = Column(Date)
     operating_result = Column(String)
     design_rationale = Column(String)
-    period_start = Column(Date)
-    period_end = Column(Date)
-    scope = Column(String)
-    risk_rating = Column(String)  # HIGH | MEDIUM | LOW
-    next_review_date = Column(Date)
     operating_rationale = Column(String)
     state = Column(String, nullable=False, default="CONCLUDED")
     assessed_by = Column(U(), ForeignKey("platform.app_user.id"))
@@ -202,6 +384,7 @@ class Assessment(Base):
     signed_off_by = Column(U(), ForeignKey("platform.app_user.id"))
     signed_off_at = Column(DateTime(timezone=True))
     return_reason = Column(String)
+    campaign_id = Column(U(), ForeignKey("compliance.assessment_campaign.id"))
 
 class ControlSelfAssessment(Base):
     """Pernyataan self-assessment Pemilik Kontrol (masukan bagi Pejabat Kepatuhan, bukan kesimpulan asesmen)."""
@@ -219,7 +402,9 @@ class Finding(Base):
     __tablename__ = "finding"
     __table_args__ = S
     id = Column(U(), primary_key=True, default=uuid.uuid4)
-    obligation_id = Column(U(), ForeignKey("compliance.obligation.id", ondelete="RESTRICT"), nullable=False)
+    # kewajiban ATAU kontrol wajib tertaut (CHECK ck_finding_linked)
+    obligation_id = Column(U(), ForeignKey("compliance.obligation.id", ondelete="RESTRICT"))
+    related_obligation_ids = Column(JSONB, nullable=False, default=list)   # semua kewajiban yang ditopang kontrol yang lemah
     kind = Column(String, nullable=False)
     title = Column(String)
     description = Column(String, nullable=False)
@@ -285,3 +470,4 @@ class ComplianceReport(Base):
     withdrawn_at = Column(DateTime(timezone=True))
     superseded_by = Column(U(), ForeignKey("compliance.compliance_report.id"))
     disclaimer_version = Column(String)
+    scope_key = Column(String, nullable=False, default="ALL")   # laporan baru hanya menggantikan laporan bercakupan sama

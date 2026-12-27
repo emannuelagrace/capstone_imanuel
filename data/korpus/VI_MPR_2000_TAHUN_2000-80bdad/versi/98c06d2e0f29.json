@@ -1,0 +1,64 @@
+{
+  "effective_date": "2000-08-18",
+  "extraction_method": "TEXT_LAYER",
+  "file": "98c06d2e0f29.pdf",
+  "id": "bbdd7c5e-6d04-49ab-a27c-05e08a58f4e0",
+  "is_partial": false,
+  "ocr_pages": [],
+  "origin_url": "https://peraturan.go.id/files/TAPMPR_NO_VIMPR2000_2000.PDF",
+  "provisions": [
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 1",
+      "id": "29d2fe08-f642-4bb8-a226-58c39fea2060",
+      "low_confidence_text": false,
+      "number_label": "Pasal 1",
+      "provision_key": "PASAL-1",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 1,
+      "text": "Tentara Nasional Indonesia dan Kepolisian Negara Republik Indonesia secara kelembagaan terpisah sesuai \ndengan peran dan fungsi masing-masing."
+    },
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 2",
+      "id": "16e33aeb-4753-4187-a8b5-3aaef560d88c",
+      "low_confidence_text": false,
+      "number_label": "Pasal 2",
+      "provision_key": "PASAL-2",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 2,
+      "text": "(1)\nTentara Nasional Indonesia adalah alat negara yang berperan dalam pertahanan negara.\n(2)\nKepolisian Negara Republik Indonesia adalah alat negara yang berperan dalam memelihara keamanan.\n(3)\nDalam hal terdapat keterkaitan kegiatan pertahanan dan kegiatan keamanan, Tentara Nasional Indonesia \ndan Kepolisian Negara Republik Indonesia harus bekerja sama dan saling membantu."
+    },
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 3",
+      "id": "f55f08d6-e2fc-4102-b36a-50a491d9614c",
+      "low_confidence_text": false,
+      "number_label": "Pasal 3",
+      "provision_key": "PASAL-3",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 3,
+      "text": "(1)\nPeran Tentara Nasional Indonesia dan peran Kepolisian Negara Republik Indonesia ditetapkan dengan \nKetetapan Majelis Permusyawaratan Rakyat.\n(2)\nHal-hal yang menyangkut Tentara Nasional Indonesia dan Kepolisian Negara Republik Indonesia secara \nlengkap dan terperinci diatur lebih lanjut dalam undang-undang secara terpisah."
+    },
+    {
+      "corrected_by_human": false,
+      "hierarchical_path": "Pasal 4",
+      "id": "50d7186b-7884-4586-9dbf-2ca54005c820",
+      "low_confidence_text": false,
+      "number_label": "Pasal 4",
+      "provision_key": "PASAL-4",
+      "provision_type": "PASAL",
+      "segmentation_confidence": 0.95,
+      "sequence": 4,
+      "text": "Ketetapan ini mulai berlaku pada tanggal ditetapkan."
+    }
+  ],
+  "retrieved_at": "2026-12-27T05:54:30.204081+00:00",
+  "sha256": "98c06d2e0f2981031c4d89bbc55e8bf4a2ed133a81f96c914e00662479a342b9",
+  "state": "SEGMENTED_DRAFT",
+  "storage_key": "crawl/0c67dc2216d04a65aebd01ad72c1ebbe.pdf",
+  "updated_at": "2026-12-27T05:54:31.461955+00:00"
+}

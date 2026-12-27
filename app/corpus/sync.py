@@ -38,9 +38,11 @@ from app.corpus.models import (Document, DocumentVersion, Provision, ProvisionVe
                                TaxonomyLabel)
 from app.platform.governance import audit
 from app.platform.models import AuditEvent
+from app.corpus.services import derive_status
 from app.shared.config import settings
 from app.shared.database import SessionLocal
 from app.shared.storage import get_object, put_object
+from app.shared.vocabularies import InstrumentType
 
 log = logging.getLogger("rcip.corpus_sync")
 ROOT = Path(__file__).resolve().parents[2] / "data" / "korpus"
@@ -86,7 +88,13 @@ def _write(path: Path, data: dict) -> None:
         path.write_text(text, encoding="utf-8")
         
 # metadata katalog (migrasi 008) yang ikut disinkronkan lewat dokumen.json
-CATALOG_KEYS = ("year", "enacted_date", "promulgated_date", "gazette_ref")
+CATALOG_KEYS = ("year", "enacted_date", "promulgated_date", "gazette_ref", "is_synthetic", "unverified_source")
+ROMAN_PASAL_RE = re.compile(r"^(Penjelasan/)?Pasal [IVXLC]+$")  # Pasal I/II peraturan perubahan (namespace AMENDING)
+
+
+def _instrument(raw: str | None) -> str:
+    """Berkas lama dapat memuat jenis di luar kosakata tertutup (mis. "REGULASI") → OTHER, bukan gagal impor."""
+    return raw if raw in {i.value for i in InstrumentType} else "UU" if (raw or "").lower().startswith("undang") else "OTHER"
 
 
 def _apply_catalog(doc: Document, meta: dict, overwrite: bool) -> None:
@@ -98,7 +106,7 @@ def _apply_catalog(doc: Document, meta: dict, overwrite: bool) -> None:
         v = meta[k]
         if k in ("enacted_date", "promulgated_date") and v:
             v = date.fromisoformat(v)
-        if overwrite or getattr(doc, k) is None:
+        if overwrite or getattr(doc, k) is None or (k in ("is_synthetic", "unverified_source") and v):  # penanda ini tidak pernah dilepas diam-diam
             setattr(doc, k, v)
     if doc.year is None:
         doc.year = extract_year(doc.canonical_number)
@@ -158,7 +166,7 @@ def _version_payload(db, dv: DocumentVersion, folder: Path, prev: dict) -> dict:
         "file": fname if (folder / "berkas" / fname).exists() else None,
         "updated_at": _revision(db, dv),
         "provisions": [{"id": prev_ids.get(p.provision_key, str(pv.id)), "provision_key": p.provision_key,
-                        "provision_type": p.provision_type, "number_label": p.number_label,
+                        "provision_type": p.provision_type, "number_label": p.number_label, "namespace": p.namespace,
                         "hierarchical_path": p.hierarchical_path, "sequence": pv.sequence, "text": pv.text,
                         "segmentation_confidence": float(pv.segmentation_confidence),
                         "corrected_by_human": pv.corrected_by_human,
@@ -192,7 +200,8 @@ def export_document(db, doc: Document) -> int:
         "title_id": doc.title_id, "created_at": old.get("created_at", _iso(doc.created_at)),
                 "year": doc.year, "enacted_date": doc.enacted_date.isoformat() if doc.enacted_date else None,
         "promulgated_date": doc.promulgated_date.isoformat() if doc.promulgated_date else None,
-        "gazette_ref": doc.gazette_ref,
+        "gazette_ref": doc.gazette_ref, "is_synthetic": doc.is_synthetic,
+        "unverified_source": doc.unverified_source,
         "meta_updated_at": _meta_revision(db, doc),  # perubahan judul/jenis/penerbit terbaru menang di laptop lain
         "deleted_at": None,  # dokumen ada di laptop ini → bukan penanda hapus
         "source": {"name": src.name, "category": src.category, "issuer_name": src.issuer_name,
@@ -308,7 +317,8 @@ def _write_provisions(db, doc: Document, dv: DocumentVersion, provisions: list[d
         if prov is None:
             prov = Provision(document_id=doc.id, provision_key=pv["provision_key"],
                              provision_type=pv.get("provision_type") or "PASAL", number_label=pv["number_label"],
-                             hierarchical_path=pv["hierarchical_path"])
+                             hierarchical_path=pv["hierarchical_path"],
+                             namespace=pv.get("namespace") or ("AMENDING" if ROMAN_PASAL_RE.match(pv["number_label"]) else "SUBSTANTIVE"))
             db.add(prov)
             db.flush()
         db.add(ProvisionVersion(id=_free_id(db, ProvisionVersion, pv.get("id")), provision_id=prov.id,
@@ -451,7 +461,7 @@ def _import_document(db, folder: Path, stats: dict) -> None:
             id=_free_id(db, Document, meta.get("id")),
             source_id=_get_source(db, meta["source"]).id,
             canonical_number=normalise_number(meta["canonical_number"]),  # bentuk kanonik (FR-RKM-008)
-            instrument_type=meta["instrument_type"],
+            instrument_type=_instrument(meta["instrument_type"]),
             issuer=meta["issuer"],
             title_id=meta["title_id"],
             status="DRAFT",
@@ -477,7 +487,7 @@ def _import_document(db, folder: Path, stats: dict) -> None:
     ):
         # Metadata dokumen di folder lebih baru.
         doc.title_id = meta["title_id"]
-        doc.instrument_type = meta["instrument_type"]
+        doc.instrument_type = _instrument(meta["instrument_type"])
         doc.issuer = meta["issuer"]
         _apply_catalog(doc, meta, overwrite=True)
 
@@ -544,7 +554,8 @@ def _import_document(db, folder: Path, stats: dict) -> None:
     states = {dv.state for dv in local.values()}
 
     if "PUBLISHED" in states:
-        doc.status = "IN_FORCE"
+        if doc.status_basis not in ("RELATIONSHIP", "MANUAL_OVERRIDE"):  # dokumen yang dicabut lewat relasi tetap dicabut
+            derive_status(db, doc)
     elif doc.status == "IN_FORCE":
         # pernah terbit lalu seluruh versinya ditarik → UNKNOWN (sama dengan penarikan di laptop asal)
         doc.status = "UNKNOWN" if "WITHDRAWN" in states else "DRAFT"

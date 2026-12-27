@@ -1,0 +1,15 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+storage
+backups
+web/node_modules
+web/dist
+**/__pycache__
+.pytest_cache
+.ruff_cache
+*.sql
+*.dump
+docker/nginx/certs

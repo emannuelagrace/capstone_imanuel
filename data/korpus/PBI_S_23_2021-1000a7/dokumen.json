@@ -2,9 +2,12 @@
   "canonical_number": "PBI S-23/2021",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2024-09-18",
   "format": 2,
+  "gazette_ref": null,
   "id": "81627cf1-4394-42e6-9a58-7e8aa25d6b29",
   "instrument_type": "PBI",
+  "is_synthetic": true,
   "issuer": "Bank Indonesia",
   "labels": [
     {
@@ -22,6 +25,8 @@
       "value": "Sistem pembayaran"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2024-09-20",
   "source": {
     "base_url": "https://www.bi.go.id",
     "category": "BANK_INDONESIA",
@@ -30,5 +35,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Penyelenggara Jasa Pembayaran"
+  "title_id": "Penyelenggara Jasa Pembayaran",
+  "unverified_source": false,
+  "year": null
 }

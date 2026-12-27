@@ -1,37 +1,16 @@
 import { api } from "../api";
 import type { Ctx } from "../ui";
-import { Empty, PageHead, useLoad } from "../ui";
+import { PageHead, Paged, Panel, Table, Waiting, useLoad } from "../ui";
 import { RelasiItem } from "./Regulasi";
 
-// Antrian Peninjau Hukum: semua permintaan yang menunggu posisi hukum dikumpulkan di satu halaman,
-// ditambah usulan relasi yang menunggu persetujuan Manajer (legal boleh memberi catatan / minta revisi).
+/** Everything that waits for a legal position, in one place. */
 export function AntrianLegal({ ctx }: { ctx: Ctx }) {
-  const [q] = useLoad<any>(() => api("/compliance/legal-queue"), [], ctx.notify);
-  const [rels, reloadRels] = useLoad<any[]>(() => api("/corpus/relationships"), [], ctx.notify);
-  const pendingRels = (rels || []).filter(r => r.state === "PROPOSED");
-  const total = (q?.changes.length || 0) + (q?.applicability.length || 0) + (q?.obligations.length || 0);
-  return <>
-    <PageHead crumbs="Peninjau Hukum" title="Antrian hukum"
-      intro="Semua eskalasi yang menunggu posisi hukum Anda, dari tinjauan perubahan, keberlakuan, dan kewajiban. Relasi yang menunggu persetujuan Manajer juga dapat diberi catatan atau diminta revisi di sini." />
-
-    <section className="panel" style={{ marginBottom: 20 }}><h2>Menunggu posisi hukum ({total})</h2>
-      {q && total === 0 && <Empty>Tidak ada eskalasi yang menunggu posisi hukum.</Empty>}
-      <ul className="list">
-        {q?.changes.map((c: any) => <li key={c.id} className="between">
-          <span className="small"><b>Perubahan</b> · {c.document} {c.versions} · {c.provision}<br /><span className="muted">{c.question}</span></span>
-          <button className="btn sm" onClick={() => ctx.go(`perubahan/${c.change_set_id}`)}>Buka</button></li>)}
-        {q?.applicability.map((d: any) => <li key={d.id} className="between">
-          <span className="small"><b>Keberlakuan</b> · {d.document} v{d.version_number}<br /><span className="muted">{d.question}</span></span>
-          <button className="btn sm" onClick={() => ctx.go("keberlakuan")}>Buka</button></li>)}
-        {q?.obligations.map((o: any) => <li key={o.id} className="between">
-          <span className="small"><b>Kewajiban</b> · {o.citation} · {o.summary}<br /><span className="muted">{o.question}</span></span>
-          <button className="btn sm" onClick={() => ctx.go("kewajiban")}>Buka</button></li>)}
-      </ul>
-    </section>
-
-    <section className="panel"><h2>Relasi menunggu persetujuan ({pendingRels.length})</h2>
-      {rels && pendingRels.length === 0 && <Empty>Tidak ada relasi yang menunggu persetujuan.</Empty>}
-      <ul className="list">{pendingRels.map(r => <RelasiItem key={r.id} r={r} provs={[]} ctx={ctx} onDone={reloadRels} />)}</ul>
-    </section>
-  </>;
+  const [q, reload, err] = useLoad<any>(() => api("/compliance/legal-queue"), [], ctx.notify), [rels, reloadRels, rErr] = useLoad<any[]>(() => api("/corpus/relationships"), [], ctx.notify);
+  const pending = (rels || []).filter(r => r.state === "PROPOSED");
+  const rows = q ? [...q.changes.map((c: any) => ({ id: `c${c.id}`, main: c.question, sub: `${c.document} ${c.versions}, ${c.provision}`, open: () => ctx.go(`perubahan/${c.change_set_id}`), cells: ["Regulatory change"] })),
+    ...q.applicability.map((d: any) => ({ id: `d${d.id}`, main: d.question, sub: `${d.document}, version ${d.version_number}`, open: () => ctx.go(`keberlakuan/${d.id}`), cells: ["Applicability"] })),
+    ...q.obligations.map((o: any) => ({ id: `o${o.id}`, main: o.question, sub: `${o.citation}: ${o.summary}`, open: () => ctx.go(`kewajiban/${o.id}`), cells: ["Obligation"] }))] : [];
+  return <><PageHead title="Legal queue" intro="Questions from the compliance team that wait for your legal position, with a citation." />
+    <Panel flush title={q ? `Waiting for a legal position (${rows.length})` : "Waiting for a legal position"}>{q ? <Table head={["Question", "From"]} rows={rows} empty="No question is waiting for you." /> : <Waiting what="legal queue" err={err} retry={reload} />}</Panel>
+    <Panel title={`Relations waiting for approval (${pending.length})`} sub="You can add a legal note or ask the analyst for a revision before the Compliance Manager decides.">{rels ? <Paged items={pending} empty="No relation is waiting for approval.">{r => <RelasiItem key={r.id} r={r} provs={[]} ctx={ctx} onDone={reloadRels} />}</Paged> : <Waiting what="relations" err={rErr} retry={reloadRels} />}</Panel></>;
 }

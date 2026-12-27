@@ -13,7 +13,7 @@ Prinsip (FRD §13): **AI mengusulkan, orang yang bernama memutuskan.** AI tidak 
 
 ## 2. Ekstraksi kewajiban
 
-**Penyedia.** Bila `OPENAI_API_KEY` diisi: LLM (`LLM_MODEL_NAME`, default `gpt-4o-mini`, `temperature=0`, keluaran JSON) dengan templat `app/ai/templates/obligation_v1.txt`. Bila kosong: `rule-based-v2` (deterministik).
+**Penyedia.** Bila `OPENAI_API_KEY` diisi: LLM (`LLM_MODEL_NAME`, default `gpt-4o-mini`, `temperature=0`, keluaran JSON) dengan templat `app/ai/templates/obligation_v2.txt` (versi yang tercatat di log = berkas yang dipakai). Bila kosong: `rule-based-v2` (deterministik).
 
 **rule-based-v2** (setelah evaluasi G4):
 - penanda kewajiban `wajib | diwajibkan | harus`, larangan `dilarang` (dicatat sebagai `prohibited_actions`);
@@ -40,7 +40,7 @@ Aturan transparan: label taksonomi `POPULATION` yang terkonfirmasi mengungguli k
 
 ## 4. Copilot
 
-Retrieval full-text bahasa Indonesia (Postgres `indonesian`) hanya atas versi **PUBLISHED terbaru** dari dokumen yang tidak dicabut. Kandidat diambil dengan OR atas lexeme pertanyaan (kata tanya/fungsi dibuang), lalu diberi **skor cakupan berbobot IDF**; di bawah 0,5 → `INSUFFICIENT_BASIS` dengan daftar istilah yang ditelusuri (SM-10). Moda saat ini *retrieval-only* (E15.1): jawaban = kutipan pasal, sehingga tidak ada pernyataan faktual tanpa sitasi (SM-09). Pertanyaan bernada nasihat hukum memunculkan pernyataan bahwa copilot tidak memberi nasihat hukum (E15.2). Setiap interaksi dicatat di `ai_call_log` (`copilot_retrieval/v1`). Promosi jawaban menjadi draf rekaman belum diimplementasikan.
+Retrieval full-text bahasa Indonesia (Postgres `indonesian`) hanya atas versi **PUBLISHED terbaru** dari dokumen yang tidak dicabut. Kandidat diambil dengan OR atas lexeme pertanyaan (kata tanya/fungsi dibuang), lalu diberi **skor cakupan berbobot IDF**; di bawah 0,5 → `INSUFFICIENT_BASIS` dengan daftar istilah yang ditelusuri (SM-10). Moda saat ini *retrieval-only* (E15.1): jawaban = kutipan pasal, sehingga tidak ada pernyataan faktual tanpa sitasi (SM-09). Pertanyaan bernada nasihat hukum memunculkan pernyataan bahwa copilot tidak memberi nasihat hukum (E15.2). Setiap interaksi dicatat di `ai_call_log` (`copilot_retrieval/v1`). Jawaban bersitasi dapat dijadikan draf kewajiban, keberlakuan, atau temuan; hasilnya selalu draf, tertaut permanen ke interaksinya, dan yang berkeyakinan rendah harus ditinjau dulu.
 
 ## 5. Hasil evaluasi
 
@@ -48,7 +48,7 @@ Lihat [ai_evaluation_report.md](ai_evaluation_report.md) (dibangkitkan `python -
 
 ## 6. Aturan data AI
 
-- Hanya teks peraturan publik yang dikirim ke LLM; tidak ada data pribadi/klien (A-08). Bukti, temuan, dan profil organisasi tidak pernah dikirim.
+- Secara bawaan hanya teks peraturan publik dan angka ringkas laporan yang dikirim ke LLM; tidak ada data pribadi/klien (A-08). Pra-tinjau bukti baru berjalan bila `AGENT_ALLOW_INTERNAL_DATA=true` (hanya untuk data sintetis).
 - Tidak ada kunci konfigurasi yang dapat mematikan pelabelan AI, grounding, audit, atau SoD (TC-GOV-11).
 - Bila LLM tidak tersedia: `503 AI_UNAVAILABLE` dengan anjuran jalur manual; copilot tetap berjalan (retrieval-only).
 
@@ -57,3 +57,17 @@ Lihat [ai_evaluation_report.md](ai_evaluation_report.md) (dibangkitkan `python -
 1. Implementasikan pemanggilan di `gateway.call_extractor` (kembalikan `model_id, prompt, raw`).
 2. Jangan mengubah gerbang skema & grounding.
 3. Jalankan `python -m app.ai.evaluate` dan bandingkan dengan baseline di laporan; tambahkan kasus ke `tests/ai/*.yaml` bila menemukan pola gagal baru (jangan menyetel pada set held-out).
+
+## 8. Asisten AI (`app/agent`)
+
+Mati secara bawaan (`AGENT_ENABLED=false`). Setiap tahap hanya menulis usulan berlabel; akunnya tidak punya satu pun wewenang RBAC, tidak dapat login, dan tercatat sebagai `SYSTEM` di jejak audit.
+
+| Tahap | Hasil | Yang memutuskan |
+|---|---|---|
+| `changes` | ringkasan dan kemungkinan dampak perubahan (`ai_summary`) | Analis, lalu Manajer |
+| `classify` | label `SUGGESTED` dari kosakata terkendali | Analis |
+| `obligations` | draf `AI_DRAFT` | Pejabat, lalu Manajer |
+| `evidence` | saran kelengkapan bukti (hanya bila data internal diizinkan) | Pejabat |
+| `report_narrative` | narasi pada draf laporan yang dibuat Pejabat | Manajer saat menerbitkan |
+
+Setiap angka pada ringkasan dan narasi harus ada di sumbernya; bila tidak, keluarannya dibuang. Penerbitan, keberlakuan, asesmen, temuan, dan persetujuan tidak pernah dilakukan agen.

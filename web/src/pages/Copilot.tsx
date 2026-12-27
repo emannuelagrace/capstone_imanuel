@@ -1,121 +1,46 @@
 import { useState } from "react";
-import type { FormEvent } from "react";
 import { api } from "../api";
-import type { Interaction } from "../types";
+import { disclaimer } from "../en";
+import type { Interaction, Obligation, User } from "../types";
 import type { Ctx } from "../ui";
-import { AiBadge, Cite, Empty, PageHead, PasalText, can, canReadCopilotLog, fmtTime, useAction, useLoad } from "../ui";
+import { AiBadge, Dialog, DocBadges, Empty, Form, Note, PageHead, Paged, Panel, PasalText, ReasonBox, Select, Status, Submit, Table, Text, Waiting, can, canReadCopilotLog, fmtTime, useAction, useLoad } from "../ui";
 
-const EXAMPLES = ["Berapa lama batas pelaporan insiden TI?", "Kapan laporan transaksi keuangan mencurigakan disampaikan ke PPATK?",
-  "Berapa kali uji penetrasi sistem elektronik kritikal setahun?", "Berapa tarif pajak penghasilan badan?"];
-// Label putusan tinjauan
-const VERDICT_LABEL: Record<string, [string, string]> = {
-  CONFIRMED: ["Dikonfirmasi benar", "green"], CORRECTED: ["Dikoreksi", "amber"], REJECTED: ["Tidak dapat dipakai", "red"] };
+// The corpus is in Indonesian, so the example questions use the words of the provisions.
+const EXAMPLES = ["Berapa lama batas pelaporan insiden TI?", "Kapan laporan transaksi keuangan mencurigakan disampaikan ke PPATK?", "Berapa kali uji penetrasi sistem elektronik kritikal setahun?"];
+const VERDICT: Record<string, [string, string]> = { CONFIRMED: ["Confirmed as correct", "green"], CORRECTED: ["Corrected", "amber"], REJECTED: ["Not usable", "red"] };
+const DRAFTS: [string, string][] = [["summary", "Regulation summary"], ["compare", "Comparison of two versions"], ["obligations", "Related obligations"], ["impact", "Impact analysis"], ["memo", "Compliance memo"], ["questions", "Assessment questions"], ["remediation", "Remediation suggestions"]];
 
+/** Answers quote published provisions only (FRD section 13). */
 export function Copilot({ ctx }: { ctx: Ctx }) {
-  const [q, setQ] = useState(""), [a, setA] = useState<any>(null), [asked, setAsked] = useState("");
-  // catatan untuk peninjau + status "sudah dikirim" untuk jawaban yang sedang tampil
-  const [note, setNote] = useState(""), [sent, setSent] = useState(false);
-  const reviewer = can(ctx.me.role, "copilot_review"), logReader = canReadCopilotLog(ctx.me.role);
-  <Drafts ctx={ctx} />
-  // antrean tinjauan (Analis/Officer) dan riwayat tinjauan (semua peran yang boleh membaca log)
-  const [queue, reloadQueue] = useLoad<Interaction[]>(() => reviewer ? api("/copilot/interactions?review=pending") : Promise.resolve([]), [], ctx.notify);
-  const [log, reloadLog] = useLoad<Interaction[]>(() => logReader ? api("/copilot/interactions?limit=50") : Promise.resolve([]), [], ctx.notify);
-  const reloadAll = () => { reloadQueue(); reloadLog(); };
-  const { run, busy } = useAction(ctx.notify);
-  const ask = (question: string) => run(async () => { setAsked(question); setSent(false); setNote(""); setA(await api("/copilot/query", { body: { question } })); });
-  const submit = (e: FormEvent) => { e.preventDefault(); if (q.trim()) ask(q.trim()); };
-  // kirim jawaban yang sedang tampil ke antrean tinjauan
-  const requestReview = () => run(async () => {
-    await api(`/copilot/interactions/${a.interaction_id}/request-review`, { body: { note: note.trim() || null } });
-    setSent(true); reloadAll();
-  }, "Jawaban dikirim untuk ditinjau Analis Regulasi / Pejabat Kepatuhan / Peninjau Hukum.");
-  const reviewed = (log || []).filter(x => x.review?.state === "COMPLETED");
-
-  return <>
-    <PageHead crumbs="Pusat Regulasi" title="Tanya regulasi" intro="Copilot hanya membaca pasal yang sudah terbit dan selalu menyertakan sitasi. Copilot tidak memberi nasihat hukum dan tidak dapat mengubah rekaman kepatuhan." />
-    <div className="cols">
-      <div>
-        <section className="panel"><form className="form" onSubmit={submit}>
-          <label className="field">Pertanyaan<textarea value={q} onChange={e => setQ(e.target.value)} placeholder="Tulis pertanyaan tentang kewajiban regulasi" /></label>
-          <div><button className="btn primary" disabled={busy || !q.trim()}>Tanyakan</button></div></form></section>
-        {a && <section className="panel">
-          <div className="between"><h2 style={{ fontSize: 19 }}>{asked}</h2><span className="row">
-            {/* tanda keyakinan rendah: di bawah ambang copilot.review_threshold (bawaan 70%) */}
-            {a.low_confidence && <span className="badge amber" title={`Ambang ${Math.round((a.review_threshold || 0.7) * 100)}%`}>Keyakinan rendah</span>}
-            <AiBadge /></span></div>
-          {a.legal_notice && <div className="notice error" style={{ marginTop: 10 }}><span>{a.legal_notice}</span></div>}
-          <p className="small muted" style={{ margin: "6px 0 0" }}>Moda: kutipan pasal (tanpa narasi generatif) · relevansi tertinggi {Math.round((a.confidence || 0) * 100)}%</p>
-          <div className="copilot-answer" style={{ marginTop: 12 }}>
-            {a.hits?.length ? a.hits.map((h: any) => <div key={h.provision_version_id} style={{ marginBottom: 12 }}>
-              <Cite c={h} onOpen={ctx.openCite} /><PasalText text={h.text} /></div>) : <pre className="answer">{a.answer}</pre>}
-          </div>
-          {/* minta tinjauan manusia — disarankan untuk jawaban berkeyakinan rendah, tetapi boleh untuk jawaban apa pun */}
-          {a.interaction_id && <div className={a.low_confidence ? "decision" : ""} style={{ marginTop: 12 }}>
-            {sent ? <p className="small" style={{ margin: 0 }}>Sudah dikirim untuk ditinjau. Hasilnya tampil di <b>Riwayat tinjauan</b>.</p> : <>
-              {a.low_confidence && <h4>Jawaban ini perlu dicek manusia</h4>}
-              <div className="row"><input className="grow" value={note} onChange={e => setNote(e.target.value)} placeholder="Catatan untuk peninjau (opsional)" />
-                <button className={`btn ${a.low_confidence ? "primary" : ""}`} disabled={busy} onClick={requestReview}>Kirim untuk ditinjau</button></div></>}
-          </div>}
-          <p className="small muted" style={{ marginTop: 14 }}>{a.disclaimer}</p>
-        </section>}
-
-        {/* antrean tinjauan untuk Analis / Pejabat Kepatuhan / Peninjau Hukum */}
-        {reviewer && <section className="panel"><h2>Antrean tinjauan copilot</h2>
-          <p className="small muted" style={{ marginTop: 2 }}>Beri putusan atas jawaban yang dikirim pengguna lain. Anda tidak dapat meninjau permintaan Anda sendiri.</p>
-          {queue?.length ? <ul className="list">{queue.map(x => <ReviewItem key={x.id} x={x} ctx={ctx} onDone={reloadAll} />)}</ul>
-            : <Empty>Tidak ada jawaban yang menunggu tinjauan.</Empty>}
-        </section>}
-      </div>
-      <aside>
-        <section className="panel"><h2>Contoh pertanyaan</h2><ul className="list">{EXAMPLES.map(e => <li key={e}><button className="rowlink" onClick={() => { setQ(e); ask(e); }}><span className="title">{e}</span></button></li>)}</ul></section>
-        {/* riwayat putusan tinjauan (terbaru dulu) */}
-        {logReader && <section className="panel"><h2>Riwayat tinjauan</h2>
-          {reviewed.length ? <ul className="list">{reviewed.slice(0, 10).map(x => { const [l, tone] = VERDICT_LABEL[x.review!.verdict || ""] || ["—", ""];
-            return <li key={x.id}><div className="between"><span className="title small">{x.question}</span><span className={`badge ${tone}`}>{l}</span></div>
-              <div className="sub">ditanya {x.user || "—"} · ditinjau {x.review!.reviewer} · {fmtTime(x.review!.reviewed_at)}</div>
-              {x.review!.corrected_text && <div className="small" style={{ marginTop: 4 }}>Koreksi: {x.review!.corrected_text}</div>}</li>; })}</ul>
-            : <p className="small muted">Belum ada tinjauan selesai.</p>}
-        </section>}
-      </aside>
-    </div>
-  </>;
+  const role = ctx.me.role, [q, setQ] = useState(""), [a, setA] = useState<any>(null), [asked, setAsked] = useState(""), [sent, setSent] = useState(false), [panel, setPanel] = useState<"" | "promote" | "draft">(""), reviewer = can(role, "copilot_review"), reader = canReadCopilotLog(role);
+  const [queue, reloadQ] = useLoad<Interaction[]>(() => reviewer ? api("/copilot/interactions?review=pending") : Promise.resolve([]), [], ctx.notify), [log, reloadL] = useLoad<Interaction[]>(() => reader ? api("/copilot/interactions?limit=50") : Promise.resolve([]), [], ctx.notify), { run, busy } = useAction(ctx.notify);
+  const ask = (question: string) => { setQ(question); run(async () => { setA(null); setAsked(question); setSent(false); setA(await api("/copilot/query", { body: { question } })); }); }, reviewed = (log || []).filter(x => x.review?.state === "COMPLETED");
+  const promote = can(role, "copilot_promote") && !!a?.citations?.length && ["COMPLIANCE_OFFICER", "REGULATORY_ANALYST"].includes(role), terms = a?.state === "INSUFFICIENT_BASIS" ? (a.answer.match(/ditelusuri: (.+?)\.?$/)?.[1] || "") : "";
+  return <><PageHead title="Regulatory copilot" intro="Ask a question and get the provisions that answer it. The copilot does not give legal advice and cannot change any record."><button className="btn" onClick={() => setPanel("draft")}>Prepare a draft</button></PageHead>
+    <Panel><Form onSubmit={() => ask(q.trim())}><Text label="Your question" required rows={2} value={q} onChange={setQ} msg="Write your question first." hint="Use Indonesian words, because the provisions are in Indonesian" /><div className="acts"><Submit busy={busy}>Ask</Submit></div></Form><div className="tight"><span className="muted">Examples</span>{EXAMPLES.map(e => <button key={e} className="link" lang="id" disabled={busy} onClick={() => ask(e)}>{e}</button>)}</div></Panel>
+    {busy && !a && asked && <Panel flush><Waiting what="answer" /></Panel>}
+    {a && <Panel title={<span lang="id">{asked}</span>}>{a.state === "INSUFFICIENT_BASIS" ? <Empty title="The approved corpus has no basis for an answer"><p>{terms && <>Searched for: {terms}. </>}The copilot does not guess. Try other words, or check that the regulation is in the library.</p></Empty> : <>
+      <AiBadge text={`Confidence ${Math.round((a.confidence || 0) * 100)}%. The answer uses only the curated corpus, which does not cover all Indonesian regulation.`} />{a.low_confidence && <Note tone="warn"><b>Low confidence.</b> Have a person review this answer before you use it.</Note>}{a.legal_notice && <Note tone="warn">The copilot does not give legal advice or make compliance decisions. Ask the Legal Reviewer or the Compliance Officer. The related provisions are listed as reference.</Note>}
+      <ul className="list">{(a.hits || []).map((h: any) => { const c = (a.citations || []).find((x: any) => x.provision_version_id === h.provision_version_id); return <li key={h.provision_version_id}><PasalText text={h.text} /><span className="row"><button className="cite" onClick={() => ctx.openCite(h.provision_version_id)}>{h.canonical_number} {h.number_label}</button><span className="small muted">{c?.issuer}, version {c?.version_number}</span><Status s={c?.document_status} /></span><DocBadges d={c} /></li>; })}</ul></>}
+      <div className="acts">{a.interaction_id && a.state !== "INSUFFICIENT_BASIS" && (sent ? <span className="ok-text">Sent for review.</span> : <ReasonBox label="What should the reviewer check?" button="Ask a person to review" busy={busy} onSubmit={note => run(async () => { await api(`/copilot/interactions/${a.interaction_id}/request-review`, { body: { note } }); setSent(true); reloadQ(); reloadL(); }, "Answer sent for review.")} />)}{promote && <button className="btn" onClick={() => setPanel("promote")}>Turn into a draft</button>}</div>
+      <details><summary>Disclaimer: this is a generated draft, not legal advice</summary><p className="small">{disclaimer(a.disclaimer)}</p></details></Panel>}
+    {reviewer && <Panel title={`Answers to review (${queue?.length ?? 0})`}><Paged items={queue || []} size={4} empty="No answer is waiting for review.">{x => <Review key={x.id} x={x} ctx={ctx} onDone={() => { reloadQ(); reloadL(); }} />}</Paged></Panel>}
+    {reader && <Panel flush title="Reviewed answers"><Table size={6} head={["Question", "Verdict", "Reviewed by"]} empty="No answer has been reviewed yet." rows={reviewed.map(x => ({ id: x.id, main: <span lang="id">{x.question}</span>, sub: x.review!.corrected_text && `Correction: ${x.review!.corrected_text}`, cells: [<span className={`st ${VERDICT[x.review!.verdict || ""]?.[1] || ""}`}>{VERDICT[x.review!.verdict || ""]?.[0] || "Not recorded"}</span>, <>{x.review!.reviewer}<div className="small muted">{fmtTime(x.review!.reviewed_at)}</div></>] }))} /></Panel>}
+    {panel === "promote" && <Dialog wide title="Turn this answer into a draft" onClose={() => setPanel("")}><Promote a={a} ctx={ctx} /></Dialog>}{panel === "draft" && <Dialog wide title="Prepare a draft" onClose={() => setPanel("")}><Draft ctx={ctx} /></Dialog>}</>;
 }
-const DRAFTS: [string, string][] = [["summary", "Ringkasan regulasi"], ["compare", "Perbandingan 2 versi"], ["obligations", "Kewajiban terkait"],
-  ["impact", "Analisis dampak"], ["memo", "Memo kepatuhan"], ["questions", "Pertanyaan asesmen"], ["remediation", "Rekomendasi remediasi"]];
-
-function Drafts({ ctx }: { ctx: Ctx }) {
-  const [kind, setKind] = useState("summary"), [doc, setDoc] = useState(""), [out, setOut] = useState("");
-  const { run, busy } = useAction(ctx.notify);
-  return <section className="panel"><h2>Susun draf</h2><div className="form">
-    <label className="field">Jenis draf<select value={kind} onChange={e => setKind(e.target.value)}>{DRAFTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-    <label className="field">Nomor regulasi<input value={doc} onChange={e => setDoc(e.target.value)} placeholder="persis seperti di Korpus" /></label>
-    <div><button className="btn" disabled={busy || !doc.trim()} onClick={() => run(async () => { setOut(""); setOut((await api("/copilot/draft", { body: { kind, document_number: doc } })).text); })}>Susun draf</button></div></div>
-    {out && <><AiBadge /><pre className="answer">{out}</pre></>}
-  </section>;
+/** The result is always a draft and follows the normal validation and approval (FRD FR-COP-006). */
+function Promote({ a, ctx }: { a: any; ctx: Ctx }) {
+  const officer = ctx.me.role === "COMPLIANCE_OFFICER", [f, setF] = useState({ target_type: "OBLIGATION", provision_version_id: a.citations[0].provision_version_id, summary: "", owner_id: "", obligation_id: "" }), finding = f.target_type === "FINDING", { run, busy } = useAction(ctx.notify), set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v });
+  const [obs] = useLoad<Obligation[]>(() => finding ? api("/compliance/obligations") : Promise.resolve([]), [finding], ctx.notify), [users] = useLoad<User[]>(() => finding ? api("/users") : Promise.resolve([]), [finding], ctx.notify);
+  return <Form onSubmit={() => run(async () => { const r = await api(`/copilot/interactions/${a.interaction_id}/promote`, { body: Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }); ctx.go(r.route); }, "Draft created and linked to this answer.")}><p>The draft stays marked as AI-derived and follows the normal validation and approval.</p><div className="cols2"><Select label="Draft type" empty={null} value={f.target_type} onChange={set("target_type")} options={officer ? [["OBLIGATION", "Obligation"], ["APPLICABILITY", "Applicability decision"], ["FINDING", "Finding"]] : [["OBLIGATION", "Obligation"]]} /><Select label="Based on" empty={null} value={f.provision_version_id} onChange={set("provision_version_id")} options={a.citations.map((c: any) => [c.provision_version_id, c.citation])} />
+    {finding && <><Select label="Obligation" required value={f.obligation_id} onChange={set("obligation_id")} options={(obs || []).filter(o => o.state === "ACTIVE").map(o => [o.id, `${o.citation.number_label}: ${o.summary?.slice(0, 60)}`])} /><Select label="Owner" required value={f.owner_id} onChange={set("owner_id")} options={(users || []).filter(u => ["BUSINESS_CONTROL_OWNER", "COMPLIANCE_OFFICER"].includes(u.role)).map(u => [u.id, u.username])} /></>}</div><Text label="Summary" rows={2} value={f.summary} onChange={set("summary")} hint="Leave empty to use the answer text" /><div><Submit busy={busy}>Create draft</Submit></div></Form>;
 }
-
-/** Satu permintaan tinjauan: pertanyaan, pasal yang diambil, dan formulir putusan.
- *  CONFIRMED = jawaban benar · CORRECTED = perlu koreksi (teks wajib) · REJECTED = jawaban tidak dapat dipakai. */
-function ReviewItem({ x, ctx, onDone }: { x: Interaction; ctx: Ctx; onDone: () => void }) {
-  const [verdict, setVerdict] = useState("CONFIRMED"), [text, setText] = useState("");
-  const { run, busy } = useAction(ctx.notify, onDone);
-  const mine = x.review?.requested_by === ctx.me.username;  // peminta tidak boleh meninjau sendiri (server juga menolak)
-  return <li>
-    <div className="between"><span className="title">{x.question}</span>
-      <span className="row">{x.low_confidence && <span className="badge amber">Keyakinan rendah</span>}<span className="small muted">{Math.round(x.confidence * 100)}%</span></span></div>
-    <div className="sub">diminta {x.review?.requested_by} · {fmtTime(x.review?.requested_at)}{x.review?.request_note ? ` · “${x.review.request_note}”` : ""}</div>
-    {/* pasal yang diambil copilot saat menjawab, bisa dibuka sitasinya */}
-    {!!x.retrieved?.length && <div className="row" style={{ marginTop: 6, gap: 4 }}>{x.retrieved.map((r: any, i: number) =>
-      <button key={i} type="button" className="cite" onClick={() => ctx.openCite(r.provision_version_id)}>{r.citation}</button>)}</div>}
-    {mine ? <p className="small muted">Permintaan Anda sendiri — menunggu peninjau lain.</p> : <div className="form" style={{ marginTop: 8 }}>
-      <div className="row">
-        <select value={verdict} onChange={e => setVerdict(e.target.value)} aria-label="Putusan">
-          <option value="CONFIRMED">Benar (konfirmasi)</option><option value="CORRECTED">Perlu koreksi</option><option value="REJECTED">Tidak dapat dipakai</option></select>
-        <button className="btn primary sm" disabled={busy || (verdict === "CORRECTED" && !text.trim())}
-          onClick={() => run(() => api(`/copilot/reviews/${x.review!.id}/verdict`, { body: { verdict, corrected_text: text.trim() || null } }), "Putusan tinjauan tersimpan dan tercatat di jejak audit.")}>Simpan putusan</button>
-      </div>
-      {verdict !== "CONFIRMED" && <textarea rows={2} value={text} onChange={e => setText(e.target.value)}
-        placeholder={verdict === "CORRECTED" ? "Jawaban yang benar beserta pasalnya (wajib)" : "Alasan (opsional)"} />}
-    </div>}
-  </li>;
+function Draft({ ctx }: { ctx: Ctx }) {
+  const [kind, setKind] = useState("summary"), [doc, setDoc] = useState(""), [out, setOut] = useState(""), [list] = useLoad<any>(() => api("/corpus/catalog?limit=100&sort=title"), [], ctx.notify), { run, busy } = useAction(ctx.notify);
+  return <><Form onSubmit={() => run(async () => { setOut(""); setOut((await api("/compliance/draft", { body: { kind, document_number: doc } })).text); })}><Select label="Draft type" empty={null} value={kind} options={DRAFTS} onChange={setKind} /><Select label="Regulation" required value={doc} onChange={setDoc} options={(list?.items || []).map((d: any) => [d.canonical_number, `${d.canonical_number}: ${d.title_id}`])} /><div><Submit busy={busy}>Prepare draft</Submit></div></Form>{out && <><AiBadge /><pre className="answer">{out}</pre></>}</>;
+}
+function Review({ x, ctx, onDone }: { x: Interaction; ctx: Ctx; onDone: () => void }) {
+  const [v, setV] = useState(""), [text, setText] = useState(""), { run, busy } = useAction(ctx.notify, onDone), mine = x.review?.requested_by === ctx.me.username;
+  return <li><b lang="id">{x.question}</b><span className="muted">Asked by {x.review?.requested_by}, {fmtTime(x.review?.requested_at)}. Confidence {Math.round(x.confidence * 100)}%.{x.review?.request_note && ` Note: ${x.review.request_note}`}</span><span className="row">{(x.retrieved || []).map((r: any, i: number) => <button key={i} className="cite" onClick={() => ctx.openCite(r.provision_version_id)}>{r.citation}</button>)}</span>
+    {mine ? <span className="muted">You asked for this review, so someone else must do it.</span> : <Form onSubmit={() => run(() => api(`/copilot/reviews/${x.review!.id}/verdict`, { body: { verdict: v, corrected_text: text.trim() || null } }), "Verdict saved.")}><Select label="Is the answer correct?" required value={v} onChange={setV} options={[["CONFIRMED", "Yes, it is correct"], ["CORRECTED", "It needs a correction"], ["REJECTED", "It cannot be used"]]} />{v && v !== "CONFIRMED" && <Text label={v === "CORRECTED" ? "Correct answer, with its provision" : "Reason (optional)"} required={v === "CORRECTED"} rows={2} value={text} onChange={setText} />}<div><Submit busy={busy}>Save verdict</Submit></div></Form>}</li>;
 }

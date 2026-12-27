@@ -7,14 +7,15 @@ import pymupdf  # PyMuPDF
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app.corpus.amendments import parse_instructions
 from app.corpus.diff_engine import compare_texts, pair_renumbered, renumber_html
 from app.corpus.models import (Change, ChangeSet, Document, DocumentVersion, Provision, ProvisionVersion,
                                RegulatorySource)
 from app.corpus.segmenter import Segment, segment_text
 from app.shared.errors import AppError
 from app.shared.schemas import (CitationResolveResponse, DocumentDetailDTO, DocumentVersionDetailDTO,
-                                ResolvedCitationDTO)
-from app.shared.vocabularies import ChangeType, DocumentStatus, ProvisionType, VersionState
+                                ResolvedCitationDTO, SourceDTO)
+from app.shared.vocabularies import ChangeType, DocumentStatus, VersionState
 
 
 # ---------------- OCR (FR-RKM-004) ----------------
@@ -193,6 +194,7 @@ def persist_segments(
                 "number_label": seg.number_label,
                 "provision_type": seg.provision_type,  # PASAL atau PENJELASAN
                 "hierarchical_path": seg.hierarchical_path,
+                "namespace": seg.namespace,
                 "texts": [],
                 "confidence": seg.confidence
             }
@@ -223,7 +225,8 @@ def persist_segments(
                 provision_key=key,
                 provision_type=item["provision_type"],
                 number_label=item["number_label"],
-                hierarchical_path=item["hierarchical_path"]
+                hierarchical_path=item["hierarchical_path"],
+                namespace=item["namespace"]
             )
 
             db.add(prov)
@@ -292,14 +295,43 @@ def publish_version(db: Session, dv: DocumentVersion) -> None:
         raise AppError(409, "LOW_CONFIDENCE_UNCONFIRMED",
                        f"{pending} pasal hasil OCR belum dikonfirmasi; klik Konfirmasi teks atau Koreksi teks dulu",
                        {"pending": pending})
-    dv.state = VersionState.PUBLISHED.value
     doc = db.get(Document, dv.document_id)
-    # FR-RKM-007: tanggal berlaku di masa depan → dokumen "belum berlaku" (NOT_YET_IN_FORCE)
-    doc.status = (DocumentStatus.NOT_YET_IN_FORCE.value if dv.effective_date > date.today()
-                  else DocumentStatus.IN_FORCE.value)
-        # FR-RKM-010: dasar status = tanggal berlaku versi yang terbit
+    missing = [label for value, label in ((doc.enacted_date, "tanggal penetapan"), (doc.promulgated_date, "tanggal pengundangan")) if not value]
+    if missing:  # FR-RKM-007/008: versi terbit imutabel, jadi tanggal hukumnya harus lengkap lebih dulu
+        raise AppError(422, "PUBLICATION_METADATA_REQUIRED", f"Lengkapi {' dan '.join(missing)} pada data dokumen sebelum menerbitkan",
+                       {"fields": [f for f in ("enacted_date", "promulgated_date") if not getattr(doc, f)]})
+    dv.state = VersionState.PUBLISHED.value
+    # Status hukum hasil relasi (dicabut, diubah, digantikan) atau override Analis TIDAK hilang karena versi teks baru terbit
+    if doc.status_basis in ("RELATIONSHIP", "MANUAL_OVERRIDE") and doc.status not in ("DRAFT", "UNKNOWN"):
+        return
+    set_date_status(doc, dv.effective_date)
+
+
+def set_date_status(doc: Document, effective: date) -> None:
+    """FR-RKM-007/010: status menurut tanggal berlaku; masa depan → NOT_YET_IN_FORCE."""
+    doc.status = (DocumentStatus.NOT_YET_IN_FORCE if effective > date.today() else DocumentStatus.IN_FORCE).value
     doc.status_basis, doc.status_justification, doc.transitional_note = "DATE", None, None
     doc.status_changed_at = func.now()
+
+
+STATUS_BY_RELATION = {"REVOKES": "REVOKED", "SUPERSEDES": "SUPERSEDED", "PARTIALLY_REVOKES": "PARTIALLY_REVOKED", "AMENDS": "AMENDED"}
+
+
+def derive_status(db: Session, doc: Document) -> None:
+    """Hitung ulang status setelah sebuah relasi ditarik: relasi terkonfirmasi yang tersisa, atau tanggal berlaku bila tidak ada."""
+    from app.corpus.models import Relationship
+    left = set(db.scalars(select(Relationship.relation_type).where(Relationship.target_document_id == doc.id,
+                                                                   Relationship.state.in_(("CONFIRMED", "RETRACTION_REQUESTED")))))
+    for rel, status in STATUS_BY_RELATION.items():
+        if rel in left:
+            doc.status, doc.status_basis, doc.status_changed_at = status, "RELATIONSHIP", func.now()
+            return
+    latest = db.scalar(select(DocumentVersion).where(DocumentVersion.document_id == doc.id, DocumentVersion.state == "PUBLISHED")
+                       .order_by(DocumentVersion.version_number.desc()).limit(1))
+    if latest:
+        set_date_status(doc, latest.effective_date)
+    else:
+        doc.status, doc.status_basis = "UNKNOWN", None
 
 
 # Dijalankan Celery worker setiap jam: dokumen NOT_YET_IN_FORCE yang tanggal berlakunya sudah tiba diubah menjadi IN_FORCE, dan dicatat di jejak audit sebagai aksi sistem.
@@ -347,10 +379,11 @@ def resolve_citations(db: Session, ids: list[str]) -> CitationResolveResponse:
             pass
     rows = {}
     if valid:
-        stmt = (select(ProvisionVersion, Provision, DocumentVersion, Document)
+        stmt = (select(ProvisionVersion, Provision, DocumentVersion, Document, RegulatorySource)
                 .join(Provision, ProvisionVersion.provision_id == Provision.id)
                 .join(DocumentVersion, ProvisionVersion.document_version_id == DocumentVersion.id)
                 .join(Document, DocumentVersion.document_id == Document.id)
+                .join(RegulatorySource, RegulatorySource.id == Document.source_id)
                 .where(ProvisionVersion.id.in_(list(valid.values()))))
         rows = {str(r[0].id): r for r in db.execute(stmt).all()}
     resolved, unresolved = [], []
@@ -359,16 +392,19 @@ def resolve_citations(db: Session, ids: list[str]) -> CitationResolveResponse:
         if not r:
             unresolved.append(s)
             continue
-        pv, p, dv, d = r
+        pv, p, dv, d, src = r
         resolved.append(ResolvedCitationDTO(
             provision_version_id=str(pv.id), text=pv.text, number_label=p.number_label,
-            provision_type=p.provision_type, hierarchical_path=p.hierarchical_path,
+            provision_type=p.provision_type, hierarchical_path=p.hierarchical_path, provision_namespace=p.namespace,
+            segmentation_confidence=float(pv.segmentation_confidence), corrected_by_human=pv.corrected_by_human,
+            source=SourceDTO(category=src.category, name=src.name, origin_url=dv.origin_url,
+                             retrieved_at=dv.retrieved_at.isoformat() if dv.retrieved_at else None),
             document_version=DocumentVersionDetailDTO(id=str(dv.id), version_number=dv.version_number,
                                                      effective_date=str(dv.effective_date),
                                                      is_partial=dv.is_partial, state=dv.state),
             document=DocumentDetailDTO(id=str(d.id), canonical_number=d.canonical_number,
                                        instrument_type=d.instrument_type, issuer=d.issuer,
-                                       title_id=d.title_id, status=d.status)))
+                                       title_id=d.title_id, status=d.status, is_synthetic=d.is_synthetic)))
     return CitationResolveResponse(resolved=resolved, unresolved=unresolved)
 
 
@@ -394,7 +430,9 @@ def search_provisions(db: Session, q: str, limit: int = 10) -> list[dict]:
 def compute_changes(db: Session, base: DocumentVersion, new: DocumentVersion, correlation_id=None) -> tuple[ChangeSet, list[Change]]:
     if base.document_id != new.document_id:
         raise AppError(422, "DIFFERENT_DOCUMENTS", "Kedua versi harus dari dokumen yang sama")
-    cs = ChangeSet(base_version_id=base.id, new_version_id=new.id)
+    # E5.2: satu versi hasil OCR dan yang lain teks asli → perbedaan bisa berasal dari kualitas baca, bukan isi hukumnya
+    artefact = (base.extraction_method == "OCR") != (new.extraction_method == "OCR")
+    cs = ChangeSet(base_version_id=base.id, new_version_id=new.id, flags=["PARSE_ARTEFACT_SUSPECTED"] if artefact else [])
     db.add(cs)
     db.flush()
     bmap = {pv.provision_id: pv for pv in db.scalars(select(ProvisionVersion).where(ProvisionVersion.document_version_id == base.id))}
@@ -431,3 +469,47 @@ def compute_changes(db: Session, base: DocumentVersion, new: DocumentVersion, co
     db.flush()
     # W5: deteksi tidak memicu apa pun di hilir; hanya MATERIAL_CONFIRMED (titik kendali #1) yang memicu.
     return cs, changes
+
+
+def compute_amendment_changes(db: Session, cs: ChangeSet, base: DocumentVersion, new: DocumentVersion) -> list[Change]:
+    """FR-RCI-001 (b), SM-04: baca instruksi pada Pasal I/II peraturan perubahan dan terapkan ke pasal dokumen yang diubah.
+    Butir yang tidak terbaca tetap muncul sebagai perubahan yang harus ditinjau manusia, tidak pernah hilang diam-diam."""
+    import html
+    rows = db.execute(select(ProvisionVersion, Provision).join(Provision, Provision.id == ProvisionVersion.provision_id)
+                      .where(ProvisionVersion.document_version_id == base.id, Provision.provision_type == "PASAL")).all()
+    targets = {p.number_label.upper(): (pv, p) for pv, p in rows}
+    out: list[Change] = []
+    amending = db.execute(select(ProvisionVersion, Provision).join(Provision, Provision.id == ProvisionVersion.provision_id)
+                          .where(ProvisionVersion.document_version_id == new.id, Provision.namespace == "AMENDING",
+                                 Provision.provision_type == "PASAL").order_by(ProvisionVersion.sequence)).all()
+    last = amending[-1][0].id if len(amending) > 1 else None
+    for apv, aprov in amending:
+        if apv.id == last:
+            continue  # pasal romawi terakhir = ketentuan mulai berlaku
+        for ins in parse_instructions(apv.text):
+            hit = targets.get((ins.target or "").upper())
+            info = {"number": ins.number, "action": ins.action, "target_label": ins.target, "new_text": ins.new_text, "source": ins.source[:4000]}
+            c = Change(change_set_id=cs.id, new_pv_id=apv.id, review_state="DETECTED", instruction=info, similarity=0, is_material=True)
+            if ins.action == "MODIFY" and hit:
+                r = compare_texts(hit[0].text, ins.new_text)
+                if r["change_type"] is None:
+                    continue  # bunyinya sama persis dengan versi dasar
+                c.provision_id, c.base_pv_id, c.change_type = hit[1].id, hit[0].id, ChangeType.TEXT_MODIFIED.value
+                c.similarity, c.is_material, c.diff_html = r["similarity"], r["is_material"], r["diff_html"]
+            elif ins.action == "DELETE" and hit:
+                c.provision_id, c.base_pv_id, c.change_type = hit[1].id, hit[0].id, ChangeType.PROVISION_DELETED.value
+                c.diff_html = f"<del>{html.escape(hit[0].text)}</del>"
+            elif ins.action in ("INSERT", "MODIFY"):
+                c.provision_id, c.change_type = aprov.id, ChangeType.PROVISION_ADDED.value
+                c.diff_html = f"<ins>{html.escape(ins.target or '')}: {html.escape(ins.new_text or '')}</ins>"
+                if ins.action == "MODIFY":
+                    info["flag"] = "TARGET_NOT_FOUND"  # pasal yang diubah tidak ada pada versi dasar di korpus
+            else:
+                info["flag"] = "UNPARSED" if ins.action == "UNPARSED" else "TARGET_NOT_FOUND"
+                c.provision_id, c.change_type, c.diff_html = aprov.id, ChangeType.TEXT_MODIFIED.value, html.escape(ins.source[:4000])
+            db.add(c)
+            out.append(c)
+    if any((c.instruction or {}).get("flag") for c in out):
+        cs.flags = [*(cs.flags or []), "INSTRUCTION_NEEDS_MANUAL_REVIEW"]
+    db.flush()
+    return out

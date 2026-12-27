@@ -1,5 +1,4 @@
-"""API agen AI: jalankan putaran, status, 'kotak masuk' titik kendali manusia, persetujuan massal.
-Persetujuan massal memanggil fungsi endpoint yang SAMA dengan UI biasa, jadi maker-checker/RBAC/trigger DB tetap berlaku."""
+"""API asisten AI: jalankan putaran, lihat status, dan 'kotak masuk' titik kendali manusia."""
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends
@@ -8,11 +7,10 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.agent import pipeline
-from app.compliance import applicability as A, router as CR
+from app.compliance.ownership import assign_owner
 from app.compliance.models import ApplicabilityDecision, Assessment, ComplianceReport, Control, Evidence, Finding, Obligation
 from app.corpus import review
 from app.corpus.models import Change, DocumentVersion, TaxonomyLabel
-from app.corpus.router import publish
 from app.platform.governance import audit
 from app.platform.models import AppUser
 from app.platform.permissions import allows, require
@@ -41,7 +39,7 @@ def _bg(run_id: str, stages):
 def run(body: RunIn, bg: BackgroundTasks, db: Session = Depends(get_db),
         user: AppUser = Depends(require("ingestion", "X"))):
     if not settings.AGENT_ENABLED:
-        raise AppError(503, "AGENT_DISABLED", "Agen AI dimatikan (AGENT_ENABLED=false)")
+        raise AppError(503, "AGENT_DISABLED", "Asisten AI dimatikan (AGENT_ENABLED=false)")
     valid = {n for n, _ in pipeline.STAGES}
     if body.stages and not set(body.stages) <= valid:
         raise AppError(422, "BAD_STAGE", f"Tahap harus salah satu dari: {', '.join(sorted(valid))}")
@@ -83,36 +81,25 @@ def inbox(db: Session = Depends(get_db), _: AppUser = Depends(require("dashboard
     return ResponseWrapper(data=[{"key": k, "label": l, "role": r, "route": rt, "count": c} for k, l, r, rt, c in g])
 
 
-# gerbang -> (kapabilitas, huruf), peran yang dipersempit, fungsi (endpoint yang sama dengan UI biasa)
+# Persetujuan maker-checker (keberlakuan, kewajiban, asesmen, temuan, laporan) SENGAJA tidak ada di sini: tiap objek harus
+# dibuka dan diputuskan satu per satu. Yang boleh dipilih sekaligus hanya konfirmasi label klasifikasi (slide 21).
 GATES = {
-    "publish_version": (("document_version", "C"), None, lambda db, u, i, b: publish(i, db, u)),
     "confirm_label": (("taxonomy", "U"), None, lambda db, u, i, b: review.confirm_label(i, db, u)),
-    "approve_applicability": (("applicability", "A"), None,
-                              lambda db, u, i, b: A.decide(i, A.DecisionIn(outcome="APPROVED"), db, u)),
-    "validate_obligation": (("obligation", "U"), {"COMPLIANCE_OFFICER"},
-                            lambda db, u, i, b: CR.validate(i, CR.ValidateIn(owner_id=b.owner_id), db, u)),
-    "approve_obligation": (("obligation", "A"), None,
-                           lambda db, u, i, b: CR.decide(i, CR.DecisionIn(outcome="APPROVED"), db, u)),
 }
 
 
 @router.post("/batch/{gate}", response_model=ResponseWrapper[list])
 def batch(gate: str, body: BatchIn, db: Session = Depends(get_db), user: AppUser = Depends(require("dashboard", "R"))):
-    """Setujui item TERPILIH sekaligus. Draf berkeyakinan rendah ditolak di sini; buka satu per satu."""
+    """Konfirmasi label TERPILIH sekaligus. Keputusan kepatuhan tidak dapat disetujui massal."""
     if gate not in GATES:
         raise AppError(404, "UNKNOWN_GATE", f"Gerbang tidak dikenal: {gate}")
     (cap, act), only, fn = GATES[gate]
     roles = set(user.roles or [user.role])
     if not allows(user, cap, act) or (only and not roles & only):
         raise AppError(403, "FORBIDDEN", "Peran Anda tidak berwenang pada gerbang ini")
-    if gate == "validate_obligation" and not body.owner_id:
-        raise AppError(422, "OWNER_REQUIRED", "Pilih pemilik kewajiban")
     out = []
     for i in body.ids[:50]:
         try:
-            ob = db.get(Obligation, i) if gate == "validate_obligation" else None
-            if ob and ob.low_confidence:
-                raise AppError(422, "LOW_CONFIDENCE_REVIEW_REQUIRED", "Keyakinan rendah: tinjau satu per satu")
             fn(db, user, i, body)
             out.append({"id": i, "ok": True})
         except AppError as e:
@@ -134,7 +121,8 @@ def approve_controls(body: BatchIn, db: Session = Depends(get_db), user: AppUser
         if not c or c.review_state != "PROPOSED":
             out.append({"id": i, "ok": False, "error": "bukan kontrol PROPOSED"})
             continue
-        c.owner_id, c.review_state, c.reviewed_by = body.owner_id, "APPROVED", user.id
+        assign_owner(db, "control", c, body.owner_id, user.id)
+        c.review_state, c.reviewed_by = "APPROVED", user.id
         audit(db, user.id, "CONTROL_AI_APPROVED", "control", c.id, after={"owner_id": body.owner_id})
         out.append({"id": i, "ok": True})
     db.commit()

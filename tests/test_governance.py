@@ -223,10 +223,18 @@ def test_applicability_maker_checker_and_profile_change(client):
     prof = client.get(f"{P}/compliance/profiles", headers=o).json()["data"][0]
     upd = client.put(f"{P}/compliance/profiles/{prof['id']}", headers=o,
                      json={"licenses": prof["licenses"] + ["IZIN_UJI"], "justification": "Izin baru diperoleh"}).json()["data"]
-    assert d2 in upd["flagged_decisions"]
+    # usulan Pejabat belum mengubah profil; berlaku setelah disetujui Manajer (bukan pengusul)
+    now_ = next(p for p in client.get(f"{P}/compliance/profiles", headers=o).json()["data"] if p["id"] == prof["id"])
+    assert upd["state"] == "PENDING_APPROVAL" and now_["version"] == prof["version"] and now_["pending_change"]
+    decide = lambda cid: client.post(f"{P}/compliance/profiles/changes/{cid}/decision", headers=m, json={"outcome": "APPROVED"}).json()["data"]
+    assert client.post(f"{P}/compliance/profiles/changes/{upd['change_id']}/decision", headers=o, json={"outcome": "APPROVED"}).status_code == 403
+    assert d2 in decide(upd["change_id"])["flagged_decisions"]
+    versions = client.get(f"{P}/compliance/profiles/{prof['id']}/versions", headers=o).json()["data"]
+    assert versions[0]["version"] == prof["version"] + 1 and any(v["version"] == prof["version"] for v in versions)
     new = client.post(f"{P}/compliance/applicability/{d2}/reopen", headers=o).json()["data"]
     assert new["state"] == "IN_ASSESSMENT"
-    client.put(f"{P}/compliance/profiles/{prof['id']}", headers=o, json={"licenses": prof["licenses"], "justification": "Kembalikan profil uji"})
+    back = client.put(f"{P}/compliance/profiles/{prof['id']}", headers=o, json={"licenses": prof["licenses"], "justification": "Kembalikan profil uji"})
+    decide(back.json()["data"]["change_id"])
 
 
 def test_runtime_config_is_admin_only_bounded_and_audited(client):
@@ -263,9 +271,15 @@ def test_upload_scan_rejects_malware_and_executables(client):
 
 
 def test_login_rate_limit_correlation_id_and_error_envelope(client):
-    user = f"nobody{uuid.uuid4().hex[:4]}"
-    codes = [client.post(f"{P}/auth/login", json={"username": user, "password": "x"}).status_code for _ in range(6)]
-    assert codes[:5] == [401] * 5 and codes[5] == 429
+    """FR-GOV-001 krit. 2: lima kegagalan berturut-turut mengunci akun, juga untuk kata sandi yang kemudian benar."""
+    user = f"kunci{uuid.uuid4().hex[:6]}"
+    admin = login(client, "admin")
+    assert client.post(f"{P}/admin/users", headers=admin, json={"username": user, "email": f"{user}@x.example", "password": "rahasia123",
+                                                                "roles": ["EXECUTIVE"]}).status_code == 200
+    codes = [client.post(f"{P}/auth/login", json={"username": user, "password": "x"}).status_code for _ in range(5)]
+    locked = client.post(f"{P}/auth/login", json={"username": user, "password": "rahasia123"})
+    assert codes == [401] * 5 and locked.status_code == 429 and locked.json()["error_code"] == "ACCOUNT_LOCKED"
+    assert client.get(f"{P}/audit?action=ACCOUNT_LOCKED&limit=5", headers=admin).json()["data"][0]["after"]["username"] == user
     cid = str(uuid.uuid4())
     r = client.get(f"{P}/compliance/dashboard", headers={**login(client, "officer"), "X-Correlation-Id": cid})
     assert r.headers["x-correlation-id"] == cid and r.headers["x-content-type-options"] == "nosniff"
@@ -627,7 +641,7 @@ def test_obligation_escalation_to_legal(client):
     assert client.post(f"{P}/compliance/obligations/{ob}/validate", headers=o, json={"owner_id": owner, "low_confidence_reviewed": True}).status_code == 409
     ctl = client.post(f"{P}/compliance/controls", headers=o, json={"title": "Eskalasi", "owner_id": owner}).json()["data"]["id"]
     r = client.post(f"{P}/compliance/obligations/{ob}/controls/{ctl}", headers=o)
-    assert r.status_code == 409 and r.json()["error_code"] == "AI_DRAFT_BLOCKED"
+    assert r.status_code == 409 and r.json()["error_code"] == "OBLIGATION_NOT_VALIDATED"
 
     # hanya Peninjau Hukum yang menjawab; sitasi wajib dan harus teresolusi
     assert client.post(ans, headers=o, json={"answer": "x"}).status_code == 403

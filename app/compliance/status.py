@@ -35,12 +35,13 @@ def aggregate(statuses: list[str]) -> str:
 
 _SQL = text("""
 SELECT m.obligation_id::text AS obligation_id, c.id::text AS control_id,
-       a.design_result, a.operating_result,
+       a.design_result, a.operating_result, m.coverage,
        (SELECT count(*) FROM compliance.evidence e
-         WHERE e.control_id = c.id AND e.state = 'ACCEPTED') AS accepted_evidence
+         WHERE e.state = 'ACCEPTED' AND (e.control_id = c.id OR e.id IN (
+           SELECT cem.evidence_id FROM compliance.control_evidence_map cem WHERE cem.control_id = c.id))) AS accepted_evidence
 FROM compliance.obligation o
 JOIN compliance.obligation_control_map m ON m.obligation_id = o.id
-JOIN compliance.control c ON c.id = m.control_id AND c.review_state = 'APPROVED'
+JOIN compliance.control c ON c.id = m.control_id AND c.review_state = 'APPROVED' AND c.lifecycle_state <> 'RETIRED' AND m.state <> 'RETIRED'
 LEFT JOIN LATERAL (
     SELECT design_result, operating_result FROM compliance.assessment
     WHERE control_id = c.id AND state = 'SIGNED_OFF'
@@ -53,12 +54,14 @@ def obligation_statuses(db: Session) -> dict[str, dict]:
     per: dict[str, list[dict]] = {}
     for r in db.execute(_SQL).mappings():
         st = control_status(r["design_result"], r["operating_result"], r["accepted_evidence"])
+        if st == COMPLIANT and r["coverage"] == "PARTIAL":  # kontrol efektif tetapi hanya menutup sebagian kewajiban
+            st = PARTIALLY_COMPLIANT
         per.setdefault(r["obligation_id"], []).append({"control_id": r["control_id"], "status": st})
     out = {oid: {"status": aggregate([c["status"] for c in cs]), "controls": cs} for oid, cs in per.items()}
     for (oid,) in db.execute(text("""SELECT o.id::text FROM compliance.obligation o
             WHERE o.state='ACTIVE' AND NOT EXISTS (
               SELECT 1 FROM compliance.obligation_control_map m
-              JOIN compliance.control c ON c.id=m.control_id AND c.review_state='APPROVED'
+              JOIN compliance.control c ON c.id=m.control_id AND c.review_state='APPROVED' AND c.lifecycle_state <> 'RETIRED' AND m.state <> 'RETIRED'
               WHERE m.obligation_id=o.id)""")):
         out[oid] = {"status": NOT_ASSESSED, "controls": [], "coverage_gap": True}
     return out

@@ -2,9 +2,12 @@
   "canonical_number": "PBI S-03/2023",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2024-03-10",
   "format": 2,
+  "gazette_ref": null,
   "id": "6bebac31-d4f8-4d72-b382-1cfdc083b73a",
   "instrument_type": "PBI",
+  "is_synthetic": true,
   "issuer": "Bank Indonesia",
   "labels": [
     {
@@ -22,6 +25,8 @@
       "value": "Perlindungan konsumen"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2024-03-12",
   "source": {
     "base_url": "https://www.bi.go.id",
     "category": "BANK_INDONESIA",
@@ -30,5 +35,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Pelindungan Konsumen Bank Indonesia bagi Lembaga Jasa Keuangan"
+  "title_id": "Pelindungan Konsumen Bank Indonesia bagi Lembaga Jasa Keuangan",
+  "unverified_source": false,
+  "year": null
 }

@@ -8,10 +8,14 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.ai import gateway
-from app.compliance.models import (Assessment, Control, ControlSelfAssessment, Evidence, Finding, Obligation,
-                                   ObligationControlMap, OrganisationProfile, Risk)
+from app.compliance.models import (Assessment, Control, ControlEvidenceMap, ControlSelfAssessment, Evidence, Finding,
+                                   Obligation, ObligationControlMap, ObligationRiskMap, OrganisationProfile, Risk,
+                                   UncontrolledGap)
+from app.compliance.obligation_schema import LABEL, enrich, missing_fields, normalise_frequency, parse_deadline, vocabulary
+from app.compliance.ownership import assign_owner
 from app.corpus.models import Document, DocumentVersion, Provision, ProvisionVersion
-from app.platform.governance import audit, record_approval
+from app.platform.events import publish
+from app.platform.governance import audit, record_approval, submit_for_approval
 from app.platform.models import AiCallLog, AppUser
 from app.platform.permissions import allows, ensure_owner, own_only, require
 from app.shared.database import get_db
@@ -20,9 +24,10 @@ from app.shared.schemas import ResponseWrapper
 from app.compliance.common import iso, now, require_text, sid, user_names
 from app.compliance.legal_position import legal_position_view, record_legal_position
 from app.platform.config_service import get_value, window_days
-from app.shared.vocabularies import (AppRole, ApplicabilityValue, AssessmentState,
-                                     ControlPoint, ControlResult, DesignResult, EvidenceState, FindingSource,
-                                     ObligationState, OperatingResult, Severity)
+from app.shared.vocabularies import (GAP_SEVERITY, RISK_MATRIX, UNVALIDATED_OBLIGATION, AppRole, ApplicabilityValue,
+                                     AssessmentState, AutomationLevel, ControlFrequency, ControlPoint, ControlResult,
+                                     ControlType, DeadlineType, DesignResult, EvidenceState, FindingSource, Frequency, Level,
+                                     ObligationCharacter, ObligationState, OperatingResult, RiskCategory)
 
 router = APIRouter(prefix="/api/v1/compliance", tags=["compliance"])
 # Otorisasi = matriks RBAC (app/shared/rbac_matrix.py); tiap endpoint menyebut kapabilitas + huruf aksi pada tabel.
@@ -61,10 +66,38 @@ class ManualObligationIn(BaseModel):
     deadline_expression: Optional[str] = None
     required_evidence: Optional[str] = None
 
-class ValidateIn(BaseModel):
-    owner_id: str
+class ObligationFields(BaseModel):
+    """Field skema kewajiban FRD §11.3 yang dapat disunting. Hanya field yang dikirim yang diubah."""
     plain_language_summary: Optional[str] = None
+    regulated_entity: Optional[str] = None
+    required_actions: Optional[list[str]] = None
+    prohibited_actions: Optional[list[str]] = None
+    condition_text: Optional[str] = None          # "ALWAYS" bila selalu berlaku
+    frequency: Optional[Frequency] = None
+    deadline_type: Optional[DeadlineType] = None
+    deadline_expression: Optional[str] = None
+    deadline_date: Optional[date] = None
+    response_window: Optional[str] = None
+    trigger_condition: Optional[str] = None
+    reporting_recipient: Optional[str] = None
+    required_evidence: Optional[str] = None
+    sunset_date: Optional[date] = None
+    materiality: Optional[Level] = None
+    obligation_character: Optional[ObligationCharacter] = None
+    sanction_reference: Optional[str] = None
+    notes: Optional[str] = None
+    citation_unit: Optional[str] = None           # mis. "ayat (1)/huruf a"
+    supporting_citation_ids: Optional[list[str]] = None
+
+
+class ValidateIn(ObligationFields):
+    owner_id: str
     low_confidence_reviewed: bool = False
+
+
+class RetireIn(BaseModel):
+    reason: str
+    superseded_by: Optional[str] = None
 
 
 class ReopenIn(BaseModel):
@@ -85,23 +118,77 @@ class LegalAnswerIn(BaseModel):
     citation_provision_version_ids: list[str] = []  # wajib >= 1 (FRD Eksibit 33; TRD guard legal_position_cited)
 
 class RiskIn(BaseModel):
+    """Peringkat inheren (severity) TIDAK dikirim klien: diturunkan dari kemungkinan × dampak (BR-RCM-001-1)."""
     obligation_id: str
     title: str
-    severity: str = "MEDIUM"
+    likelihood: Level
+    impact: Level
+    category: RiskCategory
+    owner_id: str
+    description: Optional[str] = None
+    residual_rating: Optional[Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]] = None
+    acknowledge_duplicate: bool = False
+
+
+class RiskUpdateIn(BaseModel):
+    title: Optional[str] = None
+    likelihood: Optional[Level] = None
+    impact: Optional[Level] = None
+    category: Optional[RiskCategory] = None
+    owner_id: Optional[str] = None
+    description: Optional[str] = None
+    residual_rating: Optional[Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]] = None
 
 
 class ControlIn(BaseModel):
     risk_id: Optional[str] = None
     title: str
     owner_id: Optional[str] = None
+    description: Optional[str] = None
+    control_type: Optional[ControlType] = None
+    automation_level: Optional[AutomationLevel] = None
+    frequency: Optional[ControlFrequency] = None
+    responsible_function: Optional[str] = None
+    expected_evidence_type: Optional[str] = None
+    procedure_reference: Optional[str] = None
+
+
+class ControlUpdateIn(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    control_type: Optional[ControlType] = None
+    automation_level: Optional[AutomationLevel] = None
+    frequency: Optional[ControlFrequency] = None
+    responsible_function: Optional[str] = None
+    expected_evidence_type: Optional[str] = None
+    procedure_reference: Optional[str] = None
+
+
+class MappingIn(BaseModel):
+    coverage: Literal["FULL", "PARTIAL"] = "FULL"
+    rationale: Optional[str] = None
+    gap_description: Optional[str] = None
+
+
+class GapIn(BaseModel):
+    rationale: str
+    owner_id: str
+    target_date: date
+
+
+class RetireObjectIn(BaseModel):
+    reason: str
 
 
 # ---------- profil & keberlakuan ----------
 @router.post("/profiles", response_model=ResponseWrapper[dict])
 def create_profile(body: ProfileIn, db: Session = Depends(get_db), user: AppUser = Depends(require("org_profile", "C"))):
-    p = OrganisationProfile(**body.model_dump())
+    from app.compliance.applicability import snapshot_profile
+    first = not db.scalar(select(OrganisationProfile.id).limit(1))
+    p = OrganisationProfile(**body.model_dump(), is_default=first)
     db.add(p)
     db.flush()
+    snapshot_profile(db, p, user.id, "Profil baru")
     audit(db, user.id, "PROFILE_CREATED", "organisation_profile", p.id)
     db.commit()
     return ResponseWrapper(data={"id": str(p.id)})
@@ -147,9 +234,7 @@ def extract(body: ExtractIn, db: Session = Depends(get_db),
     floor = get_value(db, "ai.confidence_floor")  # E8.3: di bawah ambang → LOW_CONFIDENCE, wajib ditinjau eksplisit
     for o in res.parsed.obligations:
         ob = Obligation(applicability_decision_id=decision.id, primary_citation_id=pv.id, original_text=pv.text,
-                        plain_language_summary=o.plain_language_summary, required_actions=o.required_actions,
-                        frequency=o.frequency, deadline_expression=o.deadline_expression,
-                        required_evidence=o.required_evidence, confidence=o.confidence,
+                        **draft_fields(o, pv.text), effective_date=dv.effective_date, confidence=o.confidence,
                         derived_from_ai=True, state=ObligationState.AI_DRAFT.value,
                         supporting_phrases=o.supporting_phrases, ai_call_id=res.log_id, model_id=res.model_id,
                         low_confidence=o.confidence < floor)
@@ -157,8 +242,21 @@ def extract(body: ExtractIn, db: Session = Depends(get_db),
         db.flush()
         created.append(str(ob.id))
         audit(db, user.id, "OBLIGATION_AI_DRAFTED", "obligation", ob.id, after={"ai_call": res.log_id})
+    if not created:
+        audit(db, user.id, "OBLIGATION_EXTRACTION_EMPTY", "provision_version", pv.id, after={"model": res.model_id})
     db.commit()
     return ResponseWrapper(data={"obligation_ids": created, "model": res.model_id, "ai_label": "AI_DRAFT"})
+
+
+def draft_fields(o, text: str) -> dict:
+    """Field draf AI + turunan deterministik dari bunyi pasal. Draf aslinya disimpan utuh di ai_original_snapshot.
+    Materialitas tidak diisi dari AI: ditetapkan manusia (TRD §9.4)."""
+    raw = o.model_dump()
+    extra = enrich(raw, text)
+    return {"plain_language_summary": o.plain_language_summary, "regulated_entity": o.regulated_entity,
+            "required_actions": o.required_actions, "prohibited_actions": o.prohibited_actions,
+            "condition_text": o.condition, "deadline_expression": o.deadline_expression,
+            "required_evidence": o.required_evidence, "ai_original_snapshot": raw, **extra}
 
 @router.post("/obligations/manual", response_model=ResponseWrapper[dict])
 def create_manual_obligation(body: ManualObligationIn, db: Session = Depends(get_db),
@@ -184,7 +282,7 @@ def create_manual_obligation(body: ManualObligationIn, db: Session = Depends(get
     ob = Obligation(applicability_decision_id=decision.id, primary_citation_id=pv.id, original_text=pv.text,
                     plain_language_summary=summary,
                     required_actions=[a.strip() for a in body.required_actions if a and a.strip()],
-                    frequency=(body.frequency or "").strip() or None,
+                    **_manual_schedule(body, pv.text), effective_date=dv.effective_date, last_editor_id=user.id,
                     deadline_expression=(body.deadline_expression or "").strip() or None,
                     required_evidence=(body.required_evidence or "").strip() or None,
                     derived_from_ai=False, state=ObligationState.IN_VALIDATION.value)
@@ -193,6 +291,20 @@ def create_manual_obligation(body: ManualObligationIn, db: Session = Depends(get
     audit(db, user.id, "OBLIGATION_MANUAL_CREATED", "obligation", ob.id, after={"state": ob.state, "derived_from_ai": False})
     db.commit()
     return ResponseWrapper(data={"id": str(ob.id), "state": ob.state, "derived_from_ai": False})
+
+def _manual_schedule(body, text: str) -> dict:
+    freq = normalise_frequency(body.frequency, "" if body.frequency else text)
+    d = parse_deadline(body.deadline_expression, freq, text)
+    return {"frequency": freq, "deadline_type": d["deadline_type"], "deadline_date": d["deadline_date"],
+            "response_window": d["response_window"], "trigger_condition": d["trigger_condition"],
+            "flags": ["DEADLINE_UNPARSED"] if d["unparsed"] else []}
+
+
+@router.get("/obligations/vocabulary", response_model=ResponseWrapper[dict])
+def obligation_vocabulary(_: AppUser = Depends(require("obligation", "R"))):
+    """Pilihan nilai untuk formulir kewajiban (kosakata tertutup FRD §11.3)."""
+    return ResponseWrapper(data=vocabulary())
+
 
 @router.get("/obligations", response_model=ResponseWrapper[list])
 def list_obligations(db: Session = Depends(get_db), user: AppUser = Depends(require("obligation", "R"))):
@@ -217,6 +329,15 @@ def list_obligations(db: Session = Depends(get_db), user: AppUser = Depends(requ
         "legal_question": o.legal_question, **legal_position_view(db, o.legal_position_id, names),        
         "required_actions": o.required_actions or [], "required_evidence": o.required_evidence,
         "ai": _ai_meta(db, o.ai_call_id),
+        "regulated_entity": o.regulated_entity, "prohibited_actions": o.prohibited_actions or [],
+        "condition_text": o.condition_text, "deadline_type": o.deadline_type, "deadline_date": iso(o.deadline_date),
+        "response_window": o.response_window, "trigger_condition": o.trigger_condition,
+        "reporting_recipient": o.reporting_recipient, "materiality": o.materiality,
+        "obligation_character": o.obligation_character, "effective_date": iso(o.effective_date), "sunset_date": iso(o.sunset_date),
+        "sanction_reference": o.sanction_reference, "notes": o.notes, "citation_unit": o.citation_unit,
+        "supporting_citation_ids": o.supporting_citation_ids or [], "flags": o.flags or [],
+        "last_editor": names.get(sid(o.last_editor_id)), "retired_reason": o.retired_reason, "superseded_by": sid(o.superseded_by),
+        "ai_original_snapshot": o.ai_original_snapshot, "missing_fields": missing_fields(o),
         "citation": {"provision_version_id": str(o.primary_citation_id), "canonical_number": d.canonical_number,
                      "number_label": p.number_label}} for o, p, d in rows])
 
@@ -270,15 +391,102 @@ def validate(ob_id: str, body: ValidateIn, db: Session = Depends(get_db),
     if ob.low_confidence:
         ob.low_confidence_reviewed_by = user.id
     before = {"state": ob.state}
-    after_extra = {}
-    new_summary = (body.plain_language_summary or "").strip()
-    if new_summary and new_summary != (ob.plain_language_summary or "").strip():
-        # human override: ringkasan draf AI disunting Pejabat → nilai sebelum & sesudah tercatat di jejak audit
-        before["plain_language_summary"] = ob.plain_language_summary
-        ob.plain_language_summary = new_summary
-        after_extra = {"plain_language_summary": new_summary, "summary_edited_by_human": True}
-    ob.owner_id, ob.validator_id, ob.state = body.owner_id, user.id, ObligationState.PENDING_APPROVAL.value
+    changed = apply_fields(db, ob, body, user)
+    before.update(changed["before"])
+    missing = [f for f in missing_fields(ob, body.owner_id)]
+    if missing:  # FR-AOM-005 krit. 1: pengajuan ditolak dengan menyebut setiap field yang kosong
+        db.rollback()
+        raise AppError(422, "OBLIGATION_INCOMPLETE", "Lengkapi dulu: " + ", ".join(LABEL[f] for f in missing), {"fields": missing})
+    if ob.state == ObligationState.AI_DRAFT.value:
+        audit(db, user.id, "OBLIGATION_VALIDATION_STARTED", "obligation", ob.id, before={"state": ob.state},
+              after={"state": ObligationState.IN_VALIDATION.value})
+        ob.state = ObligationState.IN_VALIDATION.value
+        db.flush()
+    assign_owner(db, "obligation", ob, body.owner_id, user.id)
+    ob.validator_id, ob.state, ob.last_editor_id = user.id, ObligationState.PENDING_APPROVAL.value, ob.last_editor_id or user.id
+    after_extra = {**changed["after"], **({"summary_edited_by_human": True} if "plain_language_summary" in changed["after"] else {})}
     audit(db, user.id, "OBLIGATION_VALIDATED", "obligation", ob.id, before=before, after={"state": ob.state, **after_extra})
+    submit_for_approval(db, "obligation", ob.id, "obligation", [ob.validator_id, ob.last_editor_id], user.id,
+                        (ob.plain_language_summary or "")[:120], f"kewajiban/{ob.id}")
+    db.commit()
+    return ResponseWrapper(data={"id": str(ob.id), "state": ob.state})
+
+
+def apply_fields(db: Session, ob: Obligation, body: ObligationFields, user: AppUser) -> dict:
+    """Terapkan suntingan manusia; nilai sebelum & sesudah dikembalikan untuk jejak audit. Draf AI asli tidak diubah."""
+    from app.compliance.common import require_citations
+    from app.corpus.units import find_unit
+    sent = body.model_dump(exclude_unset=True, include=set(ObligationFields.model_fields), mode="json")
+    before, after = {}, {}
+    for k, v in sent.items():
+        if isinstance(v, str):
+            v = v.strip() or None
+        if isinstance(v, list):
+            v = [str(x).strip() for x in v if str(x).strip()]
+        if v is None and k == "plain_language_summary":
+            continue
+        if k == "supporting_citation_ids" and v:
+            require_citations(db, v)
+        if k == "citation_unit" and v and find_unit(ob.original_text, v) is None:
+            raise AppError(422, "CITATION_UNIT_UNRESOLVED", f"'{v}' tidak ditemukan di dalam teks pasal yang disitasi")
+        if k in ("deadline_date", "sunset_date") and v:
+            v = date.fromisoformat(v)
+        old = getattr(ob, k)
+        if old != v:
+            before[k], after[k] = (iso(old) if isinstance(old, date) else old), (iso(v) if isinstance(v, date) else v)
+            setattr(ob, k, v)
+    if {"deadline_expression", "frequency", "deadline_type", "deadline_date"} & set(after):
+        flags = set(ob.flags or []) - {"DEADLINE_UNPARSED"}
+        if not ob.deadline_type:
+            d = parse_deadline(ob.deadline_expression, ob.frequency, ob.original_text)
+            ob.deadline_type, ob.deadline_date = d["deadline_type"], ob.deadline_date or d["deadline_date"]
+            ob.response_window, ob.trigger_condition = ob.response_window or d["response_window"], ob.trigger_condition or d["trigger_condition"]
+        if ob.deadline_type == "ABSOLUTE_DATE" and not ob.deadline_date:
+            flags.add("DEADLINE_UNPARSED")
+        if ob.deadline_type == "RELATIVE_TO_EVENT":
+            ob.deadline_date = None  # AOR-16: kewajiban berbasis peristiwa tidak pernah diberi tanggal kalender
+        ob.flags = sorted(flags)
+    if after:
+        ob.last_editor_id = user.id
+    return {"before": before, "after": after}
+
+
+@router.patch("/obligations/{ob_id}", response_model=ResponseWrapper[dict])
+def edit_obligation(ob_id: str, body: ObligationFields, db: Session = Depends(get_db),
+                    user: AppUser = Depends(require("obligation", "U", only=[AppRole.COMPLIANCE_OFFICER]))):
+    """Simpan suntingan tanpa mengajukan. Penyunting terakhir tercatat sehingga tidak dapat menyetujui sendiri."""
+    ob = _get(db, Obligation, ob_id)
+    if ob.state not in (ObligationState.AI_DRAFT.value, ObligationState.IN_VALIDATION.value):
+        raise AppError(409, "INVALID_STATE", f"Kewajiban berstatus {ob.state} tidak dapat disunting")
+    changed = apply_fields(db, ob, body, user)
+    if changed["after"]:
+        changed["before"]["state"] = ob.state
+        ob.state = ObligationState.IN_VALIDATION.value
+        audit(db, user.id, "OBLIGATION_EDITED", "obligation", ob.id, before=changed["before"], after={**changed["after"], "state": ob.state})
+    db.commit()
+    return ResponseWrapper(data={"id": str(ob.id), "state": ob.state, "missing_fields": missing_fields(ob), "flags": ob.flags})
+
+
+@router.post("/obligations/{ob_id}/retire", response_model=ResponseWrapper[dict])
+def retire_obligation(ob_id: str, body: RetireIn, db: Session = Depends(get_db),
+                      user: AppUser = Depends(require("obligation", "A"))):
+    """FR-AOM-006: ACTIVE/REVIEW_REQUIRED/PENDING_EFFECTIVE → RETIRED, atau SUPERSEDED bila penggantinya disebutkan."""
+    ob, reason = _get(db, Obligation, ob_id), require_text(body.reason, "reason")
+    if ob.state not in ("ACTIVE", "REVIEW_REQUIRED", "PENDING_EFFECTIVE"):
+        raise AppError(409, "INVALID_STATE", f"Kewajiban berstatus {ob.state} tidak dapat dipensiunkan")
+    before = {"state": ob.state}
+    if body.superseded_by:
+        new = _get(db, Obligation, body.superseded_by)
+        if new.id == ob.id or new.state not in ("ACTIVE", "PENDING_EFFECTIVE"):
+            raise AppError(422, "BAD_SUCCESSOR", "Pengganti harus kewajiban lain yang sudah disetujui")
+        ob.superseded_by, ob.state = new.id, "SUPERSEDED"
+    else:
+        ob.state = "RETIRED"
+    ob.retired_reason = reason
+    for m in db.scalars(select(ObligationControlMap).where(ObligationControlMap.obligation_id == ob.id)):
+        m.state = "RETIRED"
+    audit(db, user.id, f"OBLIGATION_{ob.state}", "obligation", ob.id, before=before,
+          after={"state": ob.state, "superseded_by": sid(ob.superseded_by), "reason": reason})
     db.commit()
     return ResponseWrapper(data={"id": str(ob.id), "state": ob.state})
 
@@ -325,7 +533,7 @@ def legal_queue(db: Session = Depends(get_db),
                 user: AppUser = Depends(require("change_review", "R", only=[AppRole.LEGAL_REVIEWER]))):
     """Antrian Peninjau Hukum: semua eskalasi yang menunggu posisi hukum, dikumpulkan di satu tempat
     (tinjauan perubahan ESCALATED, keputusan keberlakuan PENDING_LEGAL, kewajiban PENDING_LEGAL)."""
-    from app.compliance.models import ApplicabilityDecision, ControlEvidenceMap, ObligationRiskMap
+    from app.compliance.models import ApplicabilityDecision
     from app.corpus.models import Change, ChangeSet
     docs = {d.id: d.canonical_number for d in db.scalars(select(Document))}
     changes = []
@@ -362,14 +570,27 @@ def decide(ob_id: str, body: DecisionIn, db: Session = Depends(get_db),
         raise AppError(409, "INVALID_STATE", f"Kewajiban berstatus {ob.state}, bukan PENDING_APPROVAL")
     if body.outcome not in ("APPROVED", "REJECTED"):
         raise AppError(422, "BAD_OUTCOME", "outcome harus APPROVED atau REJECTED")
+    if body.outcome == "REJECTED":
+        require_text(body.reason, "reason")
+    else:  # data bisa berubah sejak diajukan: kelengkapan dan sitasi diperiksa lagi saat persetujuan
+        from app.compliance.common import require_citations
+        require_citations(db, [str(ob.primary_citation_id), *(ob.supporting_citation_ids or [])])
+        missing = missing_fields(ob)
+        if missing:
+            raise AppError(422, "OBLIGATION_INCOMPLETE", "Belum lengkap: " + ", ".join(LABEL[f] for f in missing), {"fields": missing})
     record_approval(db, object_type="obligation", object_id=ob.id, control_point=ControlPoint.OBLIGATION, maker_id=ob.validator_id,
-                    last_editor_id=ob.validator_id, checker_id=user.id, outcome=body.outcome, reason=body.reason,
-                    snapshot={"state": ob.state, "summary": ob.plain_language_summary})
+                    last_editor_id=ob.last_editor_id or ob.validator_id, checker_id=user.id, outcome=body.outcome, reason=body.reason,
+                    snapshot={"state": ob.state, "summary": ob.plain_language_summary, "materiality": ob.materiality,
+                              "deadline_type": ob.deadline_type, "deadline_expression": ob.deadline_expression})
     if body.outcome == "APPROVED":
-        ob.approver_id, ob.state = user.id, ObligationState.ACTIVE.value
+        future = ob.effective_date is not None and ob.effective_date > date.today()
+        ob.approver_id = user.id
+        ob.state = ObligationState.PENDING_EFFECTIVE.value if future else ObligationState.ACTIVE.value
+        if not future:
+            publish(db, "OBLIGATION_ACTIVATED", {"obligation_id": str(ob.id)}, user)
     else:
         ob.state = ObligationState.IN_VALIDATION.value
-    audit(db, user.id, f"OBLIGATION_{body.outcome}", "obligation", ob.id, after={"state": ob.state})
+    audit(db, user.id, f"OBLIGATION_{body.outcome}", "obligation", ob.id, after={"state": ob.state, "reason": body.reason})
     db.commit()
     return ResponseWrapper(data={"id": str(ob.id), "state": ob.state})
 
@@ -386,6 +607,7 @@ class AssessmentIn(BaseModel):
     operating_rationale: Optional[str] = None
     result: Optional[ControlResult] = None
     notes: Optional[str] = None
+    campaign_id: Optional[str] = None  # kosong = ditautkan otomatis ke kampanye berjalan yang memuat kontrol ini
     period_start: Optional[date] = None
     period_end: Optional[date] = None
     scope: Optional[str] = None
@@ -419,7 +641,13 @@ def _control_dto(db: Session, c: Control, names: dict, with_assessment: bool = T
         "latest_assessment": (latest.operating_result or latest.result if latest else None) if with_assessment else None,
         "latest_assessment_state": (latest.state if latest else None) if with_assessment else None,
         "latest_assessment_id": (sid(latest.id) if latest else None) if with_assessment else None,
-        "source_changed": bool(c.source_changed),
+        "source_changed": bool(c.source_changed), "description": c.description, "control_type": c.control_type,
+        "automation_level": c.automation_level, "frequency": c.frequency, "responsible_function": c.responsible_function,
+        "expected_evidence_type": c.expected_evidence_type, "procedure_reference": c.procedure_reference,
+        "lifecycle_state": c.lifecycle_state, "retired_reason": c.retired_reason, "review_state": c.review_state,
+        "mappings": [{"obligation_id": str(m.obligation_id), "coverage": m.coverage, "rationale": m.rationale,
+                      "gap_description": m.gap_description, "state": m.state}
+                     for m in db.scalars(select(ObligationControlMap).where(ObligationControlMap.control_id == c.id))],
     }
 
 
@@ -433,15 +661,18 @@ def _assessment_dto(a: Assessment, names: dict, control: Optional[Control] = Non
             "submitted_at": iso(a.submitted_at), "signed_off_by": names.get(sid(a.signed_off_by)),
             "signed_off_at": iso(a.signed_off_at), "return_reason": a.return_reason,
             "period_start": iso(a.period_start), "period_end": iso(a.period_end), "scope": a.scope,
-            "risk_rating": a.risk_rating, "next_review_date": iso(a.next_review_date)}
+            "risk_rating": a.risk_rating, "next_review_date": iso(a.next_review_date), "campaign_id": sid(a.campaign_id)}
 
 @router.get("/risks", response_model=ResponseWrapper[list])
 def list_risks(db: Session = Depends(get_db), _: AppUser = Depends(require("risk", "R"))):
+    names = user_names(db)
     rows = db.execute(select(Risk, Obligation).join(Obligation, Obligation.id == Risk.obligation_id)
                       .order_by(Risk.id.desc())).all()
     return ResponseWrapper(data=[{
         "id": str(r.id), "obligation_id": str(r.obligation_id), "title": r.title,
-        "severity": r.severity, "obligation_summary": o.plain_language_summary,
+        "severity": r.severity, "obligation_summary": o.plain_language_summary, "description": r.description,
+        "category": r.category, "likelihood": r.likelihood, "impact": r.impact, "residual_rating": r.residual_rating,
+        "owner_id": sid(r.owner_id), "owner": names.get(sid(r.owner_id)), "state": r.state, "retired_reason": r.retired_reason,
     } for r, o in rows])
 
 @router.post("/draft", response_model=ResponseWrapper[dict])
@@ -487,16 +718,60 @@ def control_detail(control_id: str, db: Session = Depends(get_db), user: AppUser
 @router.post("/risks", response_model=ResponseWrapper[dict])
 def create_risk(body: RiskIn, db: Session = Depends(get_db), user: AppUser = Depends(require("risk", "C"))):
     ob = _get(db, Obligation, body.obligation_id)
-    if ob.state in (ObligationState.AI_DRAFT.value, ObligationState.IN_VALIDATION.value, ObligationState.PENDING_LEGAL.value):        
-        raise AppError(409, "AI_DRAFT_BLOCKED", "Risiko tidak dapat ditautkan ke kewajiban yang belum divalidasi")
-    if body.severity not in {s.value for s in Severity}:
-        raise AppError(422, "BAD_SEVERITY", "severity harus CRITICAL, HIGH, MEDIUM, atau LOW")
-    r = Risk(**body.model_dump())
+    if ob.state in UNVALIDATED_OBLIGATION:
+        raise AppError(409, "OBLIGATION_NOT_VALIDATED", "Risiko tidak dapat ditautkan ke kewajiban yang belum divalidasi")
+    title = require_text(body.title, "title")
+    _get(db, AppUser, body.owner_id)
+    twin = db.scalar(select(Risk).where(func.lower(Risk.title) == title.lower(), Risk.category == body.category.value, Risk.state == "ACTIVE"))
+    if twin and not body.acknowledge_duplicate:
+        raise AppError(409, "DUPLICATE_RISK", "Risiko berjudul sama sudah ada pada kategori ini; kirim ulang dengan konfirmasi bila memang berbeda",
+                       {"existing_risk_id": str(twin.id)})
+    r = Risk(**{**body.model_dump(exclude={"acknowledge_duplicate"}, mode="json"), "title": title},
+             severity=RISK_MATRIX[(body.likelihood.value, body.impact.value)])
     db.add(r)
     db.flush()
-    audit(db, user.id, "RISK_CREATED", "risk", r.id, after={"title": r.title, "severity": r.severity})
+    db.add(ObligationRiskMap(obligation_id=ob.id, risk_id=r.id))
+    audit(db, user.id, "RISK_CREATED", "risk", r.id, after={"title": r.title, "severity": r.severity, "likelihood": r.likelihood,
+                                                            "impact": r.impact, "category": r.category, "owner_id": body.owner_id})
     db.commit()
-    return ResponseWrapper(data={"id": str(r.id)})
+    return ResponseWrapper(data={"id": str(r.id), "severity": r.severity})
+
+
+@router.patch("/risks/{risk_id}", response_model=ResponseWrapper[dict])
+def update_risk(risk_id: str, body: RiskUpdateIn, db: Session = Depends(get_db), user: AppUser = Depends(require("risk", "U"))):
+    r = _get(db, Risk, risk_id)
+    if r.state == "RETIRED":
+        raise AppError(409, "INVALID_STATE", "Risiko yang sudah dipensiunkan tidak dapat diubah")
+    sent = {k: v for k, v in body.model_dump(exclude_unset=True, mode="json").items() if v is not None}
+    if "owner_id" in sent:
+        _get(db, AppUser, sent["owner_id"])
+    before = {k: (sid(getattr(r, k)) if k == "owner_id" else getattr(r, k)) for k in sent} | {"severity": r.severity}
+    for k, v in sent.items():
+        setattr(r, k, v)
+    if r.likelihood and r.impact:
+        r.severity = RISK_MATRIX[(r.likelihood, r.impact)]
+    audit(db, user.id, "RISK_UPDATED", "risk", r.id, before=before, after={**sent, "severity": r.severity})
+    db.commit()
+    return ResponseWrapper(data={"id": str(r.id), "severity": r.severity})
+
+
+@router.delete("/risks/{risk_id}", response_model=ResponseWrapper[dict])
+def delete_risk(risk_id: str, db: Session = Depends(get_db), user: AppUser = Depends(require("risk", "U"))):
+    """BR-RCM-001-3: risiko yang tertaut kewajiban/kontrol tidak dapat dihapus, hanya dipensiunkan. Setiap risiko di sini
+    selalu tertaut kewajiban, jadi permintaan hapus selalu dijawab RISK_IN_USE."""
+    r = _get(db, Risk, risk_id)
+    raise AppError(409, "RISK_IN_USE", f"Risiko '{r.title}' tertaut pada kewajiban; gunakan pensiunkan")
+
+
+@router.post("/risks/{risk_id}/retire", response_model=ResponseWrapper[dict])
+def retire_risk(risk_id: str, body: RetireObjectIn, db: Session = Depends(get_db), user: AppUser = Depends(require("risk", "U"))):
+    r, reason = _get(db, Risk, risk_id), require_text(body.reason, "reason")
+    if r.state == "RETIRED":
+        raise AppError(409, "INVALID_STATE", "Risiko sudah dipensiunkan")
+    r.state, r.retired_reason = "RETIRED", reason
+    audit(db, user.id, "RISK_RETIRED", "risk", r.id, before={"state": "ACTIVE"}, after={"state": r.state, "reason": reason})
+    db.commit()
+    return ResponseWrapper(data={"id": str(r.id), "state": r.state})
 
 
 @router.post("/controls", response_model=ResponseWrapper[dict])
@@ -506,9 +781,14 @@ def create_control(body: ControlIn, db: Session = Depends(get_db),
         _get(db, AppUser, body.owner_id)
     if body.risk_id:
         _get(db, Risk, body.risk_id)
-    c = Control(title=body.title, risk_id=body.risk_id or None, owner_id=body.owner_id or None)
+    data = body.model_dump(exclude={"owner_id", "risk_id"}, mode="json")
+    data["title"] = require_text(body.title, "title")
+    c = Control(**data, risk_id=body.risk_id or None, lifecycle_state="DRAFT")
     db.add(c)
     db.flush()
+    if body.owner_id:
+        assign_owner(db, "control", c, body.owner_id, user.id)
+    _activate_if_ready(db, c, user)
     audit(db, user.id, "CONTROL_CREATED", "control", c.id, after={"title": c.title, "owner_id": sid(c.owner_id)})
     db.commit()
     return ResponseWrapper(data={"id": str(c.id)})
@@ -518,35 +798,138 @@ def create_control(body: ControlIn, db: Session = Depends(get_db),
 def set_control_owner(control_id: str, body: ControlOwnerIn, db: Session = Depends(get_db),
                       user: AppUser = Depends(require("control_owner", "U"))):  # Penetapan Control Owner: Pejabat Kepatuhan
     c = _get(db, Control, control_id)
-    _get(db, AppUser, body.owner_id)
-    before = {"owner_id": sid(c.owner_id)}
-    c.owner_id = body.owner_id
-    audit(db, user.id, "CONTROL_OWNER_ASSIGNED", "control", c.id, before=before, after={"owner_id": body.owner_id})
+    if c.lifecycle_state == "RETIRED":
+        raise AppError(409, "INVALID_STATE", "Kontrol sudah dipensiunkan")
+    assign_owner(db, "control", c, body.owner_id, user.id)
+    _activate_if_ready(db, c, user)
     db.commit()
-    return ResponseWrapper(data={"id": str(c.id), "owner_id": body.owner_id})
+    return ResponseWrapper(data={"id": str(c.id), "owner_id": body.owner_id, "lifecycle_state": c.lifecycle_state})
+
+
+def _activate_if_ready(db: Session, c: Control, user: AppUser) -> None:
+    """BR-RCM-002-1: kontrol aktif wajib punya pemilik dan jenis bukti yang diharapkan; belum lengkap = DRAFT."""
+    if c.lifecycle_state == "DRAFT" and c.owner_id and (c.expected_evidence_type or "").strip():
+        c.lifecycle_state = "ACTIVE"
+        audit(db, user.id, "CONTROL_ACTIVATED", "control", c.id, before={"state": "DRAFT"}, after={"state": "ACTIVE"})
+
+
+@router.patch("/controls/{control_id}", response_model=ResponseWrapper[dict])
+def update_control(control_id: str, body: ControlUpdateIn, db: Session = Depends(get_db),
+                   user: AppUser = Depends(require("control_library", "U"))):
+    c = _get(db, Control, control_id)
+    if c.lifecycle_state == "RETIRED":
+        raise AppError(409, "INVALID_STATE", "Kontrol sudah dipensiunkan")
+    sent = {k: v for k, v in body.model_dump(exclude_unset=True, mode="json").items() if v is not None}
+    before = {k: getattr(c, k) for k in sent}
+    for k, v in sent.items():
+        setattr(c, k, v)
+    audit(db, user.id, "CONTROL_UPDATED", "control", c.id, before=before, after=sent)
+    _activate_if_ready(db, c, user)
+    db.commit()
+    return ResponseWrapper(data={"id": str(c.id), "lifecycle_state": c.lifecycle_state})
+
+
+@router.post("/controls/{control_id}/retire", response_model=ResponseWrapper[dict])
+def retire_control(control_id: str, body: RetireObjectIn, db: Session = Depends(get_db),
+                   user: AppUser = Depends(require("control_library", "U"))):
+    """BR-RCM-002-2: kontrol dipensiunkan, tidak dihapus; pemetaan aktifnya menjadi REVIEW_REQUIRED."""
+    c, reason = _get(db, Control, control_id), require_text(body.reason, "reason")
+    if c.lifecycle_state == "RETIRED":
+        raise AppError(409, "INVALID_STATE", "Kontrol sudah dipensiunkan")
+    before, c.lifecycle_state, c.retired_reason = {"state": c.lifecycle_state}, "RETIRED", reason
+    affected = []
+    for m in db.scalars(select(ObligationControlMap).where(ObligationControlMap.control_id == c.id, ObligationControlMap.state == "CONFIRMED")):
+        m.state = "REVIEW_REQUIRED"
+        affected.append(str(m.obligation_id))
+        audit(db, user.id, "MAPPING_REVIEW_REQUIRED", "obligation", m.obligation_id, after={"control_id": str(c.id), "reason": reason})
+    audit(db, user.id, "CONTROL_RETIRED", "control", c.id, before=before, after={"state": "RETIRED", "reason": reason, "obligations": affected})
+    db.commit()
+    return ResponseWrapper(data={"id": str(c.id), "lifecycle_state": c.lifecycle_state, "affected_obligations": affected})
 
 
 @router.post("/obligations/{ob_id}/controls/{control_id}", response_model=ResponseWrapper[dict])
-def map_control(ob_id: str, control_id: str, db: Session = Depends(get_db),
+def map_control(ob_id: str, control_id: str, body: Optional[MappingIn] = None, db: Session = Depends(get_db),
                 user: AppUser = Depends(require("control_library", "U"))):
+    """FR-RCM-003: pemetaan memuat cakupan FULL/PARTIAL; PARTIAL wajib menjelaskan kesenjangannya."""
+    body = body or MappingIn()
     ob, ctl = _get(db, Obligation, ob_id), _get(db, Control, control_id)
-    if ob.state in (ObligationState.AI_DRAFT.value, ObligationState.IN_VALIDATION.value, ObligationState.PENDING_LEGAL.value):        
-        raise AppError(409, "AI_DRAFT_BLOCKED", "Kewajiban belum divalidasi manusia; pemetaan kontrol diblokir")
+    if ob.state in UNVALIDATED_OBLIGATION:
+        raise AppError(409, "OBLIGATION_NOT_VALIDATED", "Kewajiban belum divalidasi manusia; pemetaan kontrol diblokir")
+    if ctl.lifecycle_state == "RETIRED":
+        raise AppError(409, "INVALID_STATE", "Kontrol sudah dipensiunkan")
     if db.get(ObligationControlMap, (ob.id, ctl.id)):
         raise AppError(409, "MAPPING_EXISTS", "Kontrol sudah dipetakan ke kewajiban ini")
-    db.add(ObligationControlMap(obligation_id=ob.id, control_id=ctl.id))
+    gap = _gap_text(body)
+    db.add(ObligationControlMap(obligation_id=ob.id, control_id=ctl.id, coverage=body.coverage, rationale=body.rationale,
+                                gap_description=gap, confirmed_by=user.id, confirmed_at=now()))
     try:
         db.flush()
     except DBAPIError as e:
         db.rollback()
         raise AppError(409, "MAPPING_REJECTED", str(e.orig).splitlines()[0])
-    audit(db, user.id, "CONTROL_MAPPED", "obligation", ob.id, after={"control_id": str(ctl.id)})
+    audit(db, user.id, "CONTROL_MAPPED", "obligation", ob.id,
+          after={"control_id": str(ctl.id), "coverage": body.coverage, "gap_description": gap, "rationale": body.rationale})
     db.commit()
-    return ResponseWrapper(data={"obligation_id": str(ob.id), "control_id": str(ctl.id)})
+    return ResponseWrapper(data={"obligation_id": str(ob.id), "control_id": str(ctl.id), "coverage": body.coverage})
+
+
+def _gap_text(body: MappingIn) -> Optional[str]:
+    gap = (body.gap_description or "").strip() or None
+    if body.coverage == "PARTIAL" and not gap:
+        raise AppError(422, "GAP_DESCRIPTION_REQUIRED", "Cakupan PARTIAL wajib disertai deskripsi kesenjangan")
+    return gap
+
+
+@router.put("/obligations/{ob_id}/controls/{control_id}", response_model=ResponseWrapper[dict])
+def update_mapping(ob_id: str, control_id: str, body: MappingIn, db: Session = Depends(get_db),
+                   user: AppUser = Depends(require("control_library", "U"))):
+    """Ubah cakupan atau konfirmasi ulang pemetaan yang REVIEW_REQUIRED."""
+    m = db.get(ObligationControlMap, (_get(db, Obligation, ob_id).id, _get(db, Control, control_id).id))
+    if m is None:
+        raise AppError(404, "NOT_FOUND", "Pemetaan tidak ditemukan")
+    if db.get(Control, m.control_id).lifecycle_state == "RETIRED":
+        raise AppError(409, "INVALID_STATE", "Kontrol sudah dipensiunkan; petakan ke kontrol lain")
+    before = {"coverage": m.coverage, "state": m.state, "gap_description": m.gap_description}
+    m.coverage, m.gap_description, m.rationale = body.coverage, _gap_text(body), body.rationale
+    m.state, m.confirmed_by, m.confirmed_at = "CONFIRMED", user.id, now()
+    audit(db, user.id, "MAPPING_CONFIRMED", "obligation", m.obligation_id, before=before,
+          after={"control_id": str(m.control_id), "coverage": m.coverage, "gap_description": m.gap_description})
+    db.commit()
+    return ResponseWrapper(data={"obligation_id": ob_id, "control_id": control_id, "coverage": m.coverage, "state": m.state})
+
+
+@router.post("/obligations/{ob_id}/uncontrolled-gap", response_model=ResponseWrapper[dict])
+def record_gap(ob_id: str, body: GapIn, db: Session = Depends(get_db), user: AppUser = Depends(require("control_library", "U"))):
+    """Cakupan NONE yang dicatat eksplisit → temuan otomatis; tingkatnya mengikuti materialitas kewajiban (BR-RCM-003-3)."""
+    from app.compliance.findings import validate_due_date
+    ob = _get(db, Obligation, ob_id)
+    if ob.state not in ("ACTIVE", "PENDING_EFFECTIVE"):
+        raise AppError(409, "INVALID_STATE", f"Kewajiban berstatus {ob.state}")
+    if db.get(UncontrolledGap, ob.id):
+        raise AppError(409, "GAP_EXISTS", "Kesenjangan untuk kewajiban ini sudah dicatat")
+    if db.scalar(select(ObligationControlMap.control_id).join(Control, Control.id == ObligationControlMap.control_id).where(
+            ObligationControlMap.obligation_id == ob.id, ObligationControlMap.state == "CONFIRMED", Control.lifecycle_state != "RETIRED").limit(1)):
+        raise AppError(409, "HAS_CONTROL", "Kewajiban ini sudah memiliki kontrol; gunakan cakupan PARTIAL")
+    _get(db, AppUser, body.owner_id)
+    severity, rationale = GAP_SEVERITY[ob.materiality], require_text(body.rationale, "rationale")
+    validate_due_date(db, severity, body.target_date)
+    f = Finding(obligation_id=ob.id, kind="COMPLIANCE_GAP", source_type=FindingSource.COVERAGE_GAP.value, severity=severity,
+                title=f"Kewajiban tanpa kontrol: {(ob.plain_language_summary or ob.original_text)[:90]}", description=rationale,
+                owner_id=body.owner_id, raised_by=user.id, target_closure_date=body.target_date)
+    db.add(f)
+    db.flush()
+    db.add(UncontrolledGap(obligation_id=ob.id, rationale=rationale, owner_id=body.owner_id, target_date=body.target_date,
+                           finding_id=f.id, recorded_by=user.id))
+    audit(db, user.id, "UNCONTROLLED_GAP_RECORDED", "obligation", ob.id, after={"finding_id": str(f.id), "severity": severity, "reason": rationale})
+    audit(db, user.id, "FINDING_AUTO_RAISED", "finding", f.id, after={"source_type": f.source_type, "severity": severity})
+    db.commit()
+    return ResponseWrapper(data={"finding_id": str(f.id), "severity": severity})
 
 @router.post("/obligations/{ob_id}/risks/{risk_id}", response_model=ResponseWrapper[dict])
 def link_risk(ob_id: str, risk_id: str, db: Session = Depends(get_db), user: AppUser = Depends(require("risk", "U"))):
     ob, risk = _get(db, Obligation, ob_id), _get(db, Risk, risk_id)
+    if ob.state in UNVALIDATED_OBLIGATION:
+        raise AppError(409, "OBLIGATION_NOT_VALIDATED", "Kewajiban belum divalidasi manusia")
     db.merge(ObligationRiskMap(obligation_id=ob.id, risk_id=risk.id))
     audit(db, user.id, "RISK_LINKED", "obligation", ob.id, after={"risk_id": str(risk.id)})
     db.commit()
@@ -565,13 +948,19 @@ def link_evidence(control_id: str, evidence_id: str, db: Session = Depends(get_d
 @router.post("/controls/{control_id}/evidence", response_model=ResponseWrapper[dict])
 async def upload_evidence(control_id: str, bg: BackgroundTasks,
                           file: UploadFile = File(...), description: str = Form(""),
+                          synthetic_acknowledged: bool = Form(False), evidence_type: Optional[str] = Form(None),
+                          period_start: Optional[date] = Form(None), period_end: Optional[date] = Form(None),
+                          source_system: Optional[str] = Form(None), valid_until: Optional[date] = Form(None),
+                          request_id: Optional[str] = Form(None), supersedes_id: Optional[str] = Form(None),
                           db: Session = Depends(get_db),
                           user: AppUser = Depends(require("evidence_upload", "C"))):  # Unggah bukti: Pejabat; Pemilik (own)
     from app.compliance.findings import store_evidence
 
     ctl = _get(db, Control, control_id)
     ensure_owner(user, "evidence_upload", "C", ctl.owner_id, "kontrol ini")  # R-05: Pemilik hanya untuk kontrol miliknya
-    ev = await store_evidence(db, file, user, description=description, control_id=ctl.id)
+    ev = await store_evidence(db, file, user, description=description, control_id=ctl.id, synthetic_acknowledged=synthetic_acknowledged,
+                              evidence_type=evidence_type or ctl.expected_evidence_type, period_start=period_start, period_end=period_end,
+                              source_system=source_system, valid_until=valid_until, request_id=request_id, supersedes_id=supersedes_id)
     db.commit()
     return ResponseWrapper(data={"id": str(ev.id), "sha256": ev.sha256, "state": ev.state})
 
@@ -612,7 +1001,14 @@ def assess(control_id: str, body: AssessmentIn, db: Session = Depends(get_db),
                        else "Asesmen memerlukan minimal satu bukti")
     if body.period_start and body.period_end and body.period_end < body.period_start:
         raise AppError(422, "INVALID_PERIOD", "Akhir periode asesmen mendahului awalnya")
-    a = Assessment(period_start=body.period_start, period_end=body.period_end, scope=body.scope,
+    from app.compliance.campaigns import running_campaign_for
+    camp = running_campaign_for(db, ctl.id)
+    if body.campaign_id and (camp is None or str(camp.id) != body.campaign_id):
+        from app.compliance.models import AssessmentCampaign
+        camp = _get(db, AssessmentCampaign, body.campaign_id)
+        if camp.state not in ("IN_PROGRESS", "UNDER_REVIEW") or str(ctl.id) not in camp.resolved_control_ids:
+            raise AppError(409, "NOT_IN_CAMPAIGN", "Kampanye tidak berjalan atau tidak memuat kontrol ini")
+    a = Assessment(campaign_id=camp.id if camp else None, period_start=body.period_start or (camp.period_start if camp else None), period_end=body.period_end or (camp.period_end if camp else None), scope=body.scope,
                    risk_rating=body.risk_rating, next_review_date=body.next_review_date, control_id=ctl.id, result=operating if operating in {r.value for r in ControlResult} else design,
                    notes=body.notes, design_result=design, operating_result=operating,
                    design_rationale=d_rat or "-", operating_rationale=o_rat or "-",
@@ -625,19 +1021,20 @@ def assess(control_id: str, body: AssessmentIn, db: Session = Depends(get_db),
     # FR-EVR-004 AC3: kesimpulan INEFFECTIVE/PARTIALLY_EFFECTIVE → tepat satu temuan otomatis tertaut ke asesmen
     weak = {"INEFFECTIVE", "PARTIALLY_EFFECTIVE"}
     if design in weak or operating in weak:
-        ob_id = db.scalar(select(ObligationControlMap.obligation_id).where(ObligationControlMap.control_id == ctl.id).limit(1))
-        if ob_id:
-            sev = "HIGH" if "INEFFECTIVE" in (design, operating) else "MEDIUM"
-            f = Finding(obligation_id=ob_id, control_id=ctl.id, assessment_id=a.id, kind="CONTROL_DEFICIENCY",
-                        source_type=FindingSource.ASSESSMENT.value, severity=sev,
-                        title=f"Kontrol '{ctl.title}' {operating if operating in weak else design}",
-                        description=f"Asesmen: desain {design}, operasional {operating}. {o_rat or d_rat}".strip(),
-                        owner_id=ctl.owner_id, raised_by=user.id,
-                        target_closure_date=date.today() + timedelta(days=window_days(db, sev)))
-            db.add(f)
-            db.flush()
-            finding_id = str(f.id)
-            audit(db, user.id, "FINDING_AUTO_RAISED", "finding", f.id, after={"assessment_id": str(a.id), "severity": sev})
+        ob_ids = [str(x) for x in db.scalars(select(ObligationControlMap.obligation_id).where(
+            ObligationControlMap.control_id == ctl.id, ObligationControlMap.state != "RETIRED"))]
+        # tepat satu temuan per asesmen; kontrol yang belum terpetakan pun menghasilkan temuan yang tertaut ke kontrolnya
+        sev = "HIGH" if "INEFFECTIVE" in (design, operating) else "MEDIUM"
+        f = Finding(obligation_id=ob_ids[0] if ob_ids else None, related_obligation_ids=ob_ids, control_id=ctl.id, assessment_id=a.id, kind="CONTROL_DEFICIENCY",
+                    source_type=FindingSource.ASSESSMENT.value, severity=sev,
+                    title=f"Kontrol '{ctl.title}' {operating if operating in weak else design}",
+                    description=f"Asesmen: desain {design}, operasional {operating}. {o_rat or d_rat}".strip(),
+                    owner_id=ctl.owner_id, raised_by=user.id,
+                    target_closure_date=date.today() + timedelta(days=window_days(db, sev)))
+        db.add(f)
+        db.flush()
+        finding_id = str(f.id)
+        audit(db, user.id, "FINDING_AUTO_RAISED", "finding", f.id, after={"assessment_id": str(a.id), "severity": sev, "obligation_ids": ob_ids})
     db.commit()
     return ResponseWrapper(data={"id": str(a.id), "result": a.result, "state": a.state, "finding_id": finding_id})
 
@@ -650,6 +1047,8 @@ def submit_assessment(aid: str, db: Session = Depends(get_db),
         raise AppError(409, "INVALID_STATE", f"Asesmen berstatus {a.state}, bukan CONCLUDED")
     a.state, a.submitted_by, a.submitted_at = AssessmentState.PENDING_SIGNOFF.value, user.id, now()
     audit(db, user.id, "ASSESSMENT_SUBMITTED", "assessment", a.id, before={"state": "CONCLUDED"}, after={"state": a.state})
+    submit_for_approval(db, "assessment", a.id, "assessment_conclusion", [a.assessed_by, user.id], user.id,
+                        f"Asesmen {db.get(Control, a.control_id).title}", "asesmen")
     db.commit()
     return ResponseWrapper(data={"id": str(a.id), "state": a.state})
 
@@ -670,7 +1069,7 @@ def signoff_assessment(aid: str, body: SignoffIn, db: Session = Depends(get_db),
                     outcome=body.outcome, reason=body.reason,
                     snapshot={"design_result": a.design_result, "operating_result": a.operating_result})
     if body.outcome == "APPROVED":
-        a.state, a.signed_off_by, a.signed_off_at = AssessmentState.SIGNED_OFF.value, user.id, now()
+        a.state, a.signed_off_by, a.signed_off_at = AssessmentState.SIGNED_OFF.value, user.id, now()  # setelah ini imutabel (trigger DB)
         ctl = db.get(Control, a.control_id)
         if ctl.source_changed:  # asesmen baru bersign-off atas sumber terbaru menghapus penanda SOURCE_CHANGED
             ctl.source_changed = False

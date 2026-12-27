@@ -8,7 +8,6 @@ from pathlib import Path
 import yaml
 from sqlalchemy import select, text
 
-from app.compliance.models import OrganisationProfile
 from app.corpus.models import Document, DocumentVersion, Provision, ProvisionVersion
 from app.corpus.services import get_or_create_source
 from app.platform.auth import hash_password
@@ -41,7 +40,9 @@ def seed(db) -> None:
             continue
         src = get_or_create_source(db, "OJK", "OJK", spec["issuer"], "https://www.ojk.go.id")
         doc = Document(source_id=src.id, canonical_number=spec["canonical_number"], instrument_type=spec["instrument_type"],
-                       issuer=spec["issuer"], title_id=spec["title_id"], status="IN_FORCE")
+                       issuer=spec["issuer"], title_id=spec["title_id"], status="IN_FORCE", is_synthetic=True,
+                       enacted_date=date.fromisoformat(spec["versions"][0]["effective_date"]),
+                       promulgated_date=date.fromisoformat(spec["versions"][0]["effective_date"]))
         db.add(doc)
         db.flush()
         for v in spec["versions"]:
@@ -63,9 +64,8 @@ def seed(db) -> None:
                 db.add(ProvisionVersion(provision_id=prov.id, document_version_id=dv.id, sequence=seq, text=p["text"],
                                         segmentation_confidence=0.95))
 
-    org = yaml.safe_load((HERE / "organisation.yaml").read_text(encoding="utf-8"))
-    if not db.scalar(select(OrganisationProfile).where(OrganisationProfile.organisation_name == org["organisation_name"])):
-        db.add(OrganisationProfile(**org))
+    from seed.enrichment import ensure_profiles
+    ensure_profiles(db)
 
 
 def main() -> None:

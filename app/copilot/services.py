@@ -19,8 +19,10 @@ from typing import Optional
 from pydantic import BaseModel, Field
 from app.ai import llm
 from app.ai.gateway import AIUnavailableException
+from app.shared.config import settings
 
 MIN_COVERAGE = 0.5
+COPILOT_TEMPLATE_VERSION = "v2"  # naikkan setiap kali prompt atau aturan retrieval berubah
 # kata tanya & kata fungsi yang tidak membawa makna regulasi
 STOP = {"apa", "apakah", "berapa", "bagaimana", "kapan", "siapa", "mana", "dimana", "mengapa", "kenapa", "yang", "untuk",
         "dengan", "dan", "atau", "di", "ke", "dari", "pada", "dalam", "kami", "kita", "saya", "harus", "perlu", "ada",
@@ -43,8 +45,8 @@ def retrieve(db: Session, question: str, limit: int = 3) -> tuple[list[dict], li
     if not lexemes:
         return [], terms
     rows = db.execute(text("""
-        SELECT pv.id, pv.text, p.number_label, d.canonical_number, dv.version_number,
-               tsvector_to_array(pv.text_search) AS lex,
+        SELECT pv.id, pv.text, p.number_label, d.canonical_number, dv.version_number, d.status, d.instrument_type, d.issuer,
+               d.is_synthetic, tsvector_to_array(pv.text_search) AS lex,
                ts_rank_cd(pv.text_search, to_tsquery('indonesian', :tq)) AS rank
         FROM corpus.provision_version pv
         JOIN corpus.provision p ON p.id = pv.provision_id
@@ -68,6 +70,8 @@ def retrieve(db: Session, question: str, limit: int = 3) -> tuple[list[dict], li
         coverage = sum(w for lx, w in weight.items() if lx in set(r.lex)) / total
         scored.append({"provision_version_id": str(r.id), "text": r.text, "number_label": r.number_label,
                        "canonical_number": r.canonical_number, "version_number": r.version_number,
+                       "document_status": r.status, "instrument_type": r.instrument_type, "issuer": r.issuer,
+                       "is_synthetic": r.is_synthetic,
                        "rank": float(r.rank), "coverage": round(coverage, 3)})
     scored.sort(key=lambda h: (h["coverage"], h["rank"]), reverse=True)
     return [h for h in scored if h["coverage"] >= MIN_COVERAGE][:limit], lexemes
@@ -92,7 +96,7 @@ def synthesize(db: Session, question: str, hits: list[dict]) -> Optional[Copilot
         nums = {n for t in labels.values() for n in re.findall(r"\d+(?:[.,]\d+)?", t)}
         return all(c in labels for c in a.cited_labels) and all(n in nums for n in re.findall(r"\d+(?:[.,]\d+)?", a.answer))
     try:
-        return llm.ask_json(db, "copilot_rag", prompt, CopilotAnswer, grounding=grounded)
+        return llm.ask_json(db, "copilot_rag", prompt, CopilotAnswer, grounding=grounded, version=COPILOT_TEMPLATE_VERSION)
     except (ValueError, AIUnavailableException):
         return None
 
@@ -111,7 +115,9 @@ def answer_query(db: Session, question: str, user_id=None) -> dict:
         body = "\n".join(f"[{h['canonical_number']} {h['number_label']}] {h['text']}" for h in hits)
         out = {"answer": f"Ketentuan yang relevan:\n{body}", "state": state,
                "citations": [{"provision_version_id": h["provision_version_id"],
-                              "citation": f"{h['canonical_number']} {h['number_label']}"} for h in hits],
+                              "citation": f"{h['canonical_number']} {h['number_label']}", "version_number": h["version_number"],
+                              "document_status": h["document_status"], "instrument_type": h["instrument_type"],
+                              "issuer": h["issuer"], "is_synthetic": h["is_synthetic"]} for h in hits],
                "hits": hits}
     if legal:  # E15.2: tidak memberi nasihat hukum / keputusan kepatuhan
         out["legal_notice"] = ("Copilot tidak memberikan nasihat hukum atau keputusan kepatuhan. Konsultasikan dengan "
@@ -129,9 +135,12 @@ def answer_query(db: Session, question: str, user_id=None) -> dict:
     out["review_threshold"] = threshold
     out["low_confidence"] = state == "PRESENTED" and out["confidence"] < threshold
     # FR-COP-004: log interaksi lengkap per pengguna (tabelnya append-only, tidak dapat disunting)
-    log = AiCallLog(template_name="copilot_retrieval", template_version="v1", model_id="fts-indonesian-coverage",
+    # model & versi templat yang BENAR-BENAR dipakai (CGR-23): retrieval saja, atau retrieval + LLM
+    used_llm = out["mode"] == "rag_llm"
+    log = AiCallLog(template_name="copilot_retrieval", template_version=COPILOT_TEMPLATE_VERSION,
+                    model_id=settings.LLM_MODEL_NAME if used_llm else "fts-indonesian-coverage",
                     prompt_rendered=question, user_id=user_id, presented_state=state,
-                    raw_response=json.dumps({"state": state, "citations": out["citations"],
+                    raw_response=json.dumps({"state": state, "mode": out["mode"], "answer": out["answer"], "citations": out["citations"],
                                              "low_confidence": out["low_confidence"],
                                              "retrieved": [{"provision_version_id": h["provision_version_id"],
                                                             "citation": f"{h['canonical_number']} {h['number_label']}",

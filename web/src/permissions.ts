@@ -139,8 +139,10 @@ export const MATRIX: Record<string, Record<string, string>> = {
   "assessment_campaign": {
     "COMPLIANCE_OFFICER": "CRU",
     "BUSINESS_CONTROL_OWNER": "R",
+    "LEGAL_REVIEWER": "R",
     "COMPLIANCE_MANAGER": "RA",
-    "INTERNAL_AUDITOR": "R"
+    "INTERNAL_AUDITOR": "R",
+    "EXECUTIVE": "R"
   },
   "self_assessment": {
     "COMPLIANCE_OFFICER": "RU",
@@ -178,6 +180,7 @@ export const MATRIX: Record<string, Record<string, string>> = {
   "finding": {
     "COMPLIANCE_OFFICER": "CRU",
     "BUSINESS_CONTROL_OWNER": "R",
+    "LEGAL_REVIEWER": "R",
     "COMPLIANCE_MANAGER": "RA",
     "INTERNAL_AUDITOR": "R",
     "EXECUTIVE": "R"
@@ -206,8 +209,7 @@ export const MATRIX: Record<string, Record<string, string>> = {
     "LEGAL_REVIEWER": "XR",
     "COMPLIANCE_MANAGER": "XR",
     "INTERNAL_AUDITOR": "XR",
-    "EXECUTIVE": "XR",
-    "SYSTEM_ADMINISTRATOR": "XR"
+    "EXECUTIVE": "XR"
   },
   "copilot_promote": {
     "REGULATORY_ANALYST": "CR",

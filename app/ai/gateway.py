@@ -19,6 +19,8 @@ from app.shared.config import settings
 
 logger = logging.getLogger("rcip.ai_gateway")
 TEMPLATE_DIR = Path(__file__).parent / "templates"
+# Satu-satunya tempat menentukan versi templat: berkas yang dibaca dan versi yang dicatat di log selalu sama (CGR-23)
+OBLIGATION_TEMPLATE_VERSION = "v2"
 
 
 class AIUnavailableException(Exception):
@@ -168,7 +170,7 @@ def _openai_call(prompt: str) -> str:
 # Prompt diambil dari templat berversi (templates/obligation_v1.txt).
 def call_extractor(provision_text: str) -> tuple[str, str, str]:
     """Satu-satunya titik panggilan model ekstraksi. Mengembalikan (model_id, prompt, raw_response)."""
-    template = (TEMPLATE_DIR / "obligation_v2.txt").read_text(encoding="utf-8")
+    template = (TEMPLATE_DIR / f"obligation_{OBLIGATION_TEMPLATE_VERSION}.txt").read_text(encoding="utf-8")
     prompt = template.replace("{provision_text}", provision_text)
     if settings.OPENAI_API_KEY:
         return settings.LLM_MODEL_NAME, prompt, _openai_call(prompt)
@@ -206,9 +208,9 @@ def extract_obligations(db: Session, provision_text: str) -> AICallResult:
         grounded = True
 
     conf = max((o.confidence for o in parsed.obligations), default=None) if parsed else None
-    log = AiCallLog(template_name="obligation_extractor", template_version="v1", model_id=model_id,
+    log = AiCallLog(template_name="obligation_extractor", template_version=OBLIGATION_TEMPLATE_VERSION, model_id=model_id,
                     prompt_rendered=prompt, raw_response=raw, schema_valid=schema_valid,
                     grounding_passed=grounded, confidence=conf)
     db.add(log)
     db.flush()
-    return AICallResult("obligation_extractor", "v1", model_id, parsed, schema_valid, grounded, str(log.id))
+    return AICallResult("obligation_extractor", OBLIGATION_TEMPLATE_VERSION, model_id, parsed, schema_valid, grounded, str(log.id))

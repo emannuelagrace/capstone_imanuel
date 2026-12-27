@@ -2,7 +2,6 @@ import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends
-from psycopg import rows
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -96,7 +95,8 @@ CHECKS: list[tuple[str, str, str, str, str]] = [
     ("FINDING_CLOSED_NO_APPROVAL", "Temuan CLOSED/RISK_ACCEPTED tanpa persetujuan", "CRITICAL",
      """SELECT f.id::text AS ref, f.title AS label FROM compliance.finding f
         WHERE f.state IN ('CLOSED','RISK_ACCEPTED') AND NOT EXISTS (
-          SELECT 1 FROM platform.approval a WHERE a.object_type = 'finding' AND a.object_id = f.id AND a.outcome = 'APPROVED')""",
+          SELECT 1 FROM platform.approval a WHERE a.object_type = 'finding' AND a.object_id = f.id
+            AND a.outcome = CASE f.state WHEN 'RISK_ACCEPTED' THEN 'RISK_ACCEPTED' ELSE 'APPROVED' END)""",
      "Temuan hanya boleh ditutup lewat verifikasi dan persetujuan (PDF hal. 16)."),
     ("FINDING_SELF_CLOSURE", "Penutupan temuan oleh pengusul penutupan yang sama", "CRITICAL",
      """SELECT f.id::text AS ref, f.title AS label FROM compliance.finding f

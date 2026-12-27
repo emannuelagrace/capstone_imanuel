@@ -1,162 +1,121 @@
 import { useState } from "react";
-import type { ChangeEvent } from "react";
-import { api, download } from "../api";
-import type { Assessment, Control, Evidence, Obligation, Risk, User } from "../types";
-import type { Ctx, Notify } from "../ui";
-import { Empty, PageHead, Sev, Status, can, fmtDate, fmtTime, useAction, useLoad } from "../ui";
+import { ApiError, api, download } from "../api";
 import { AiReview } from "../AiReview";
+import type { Assessment, Control, Evidence, Mapping, Obligation, Risk, User } from "../types";
+import type { Ctx } from "../ui";
+import { Cite, Dialog, Empty, Facts, Form, Next, Note, PageHead, Panel, ReasonBox, Select, Sev, Status, Submit, Table, Tabs, Text, Waiting, ask, can, fmtDate, fmtTime, plural, stateLabel, useAction, useLoad, vocab } from "../ui";
+import { UnggahBukti } from "../UnggahBukti";
+import { NewRequest } from "./PermintaanBukti";
+
+const LEVELS = ["HIGH", "MEDIUM", "LOW"], CATEGORIES = ["REGULATORY", "OPERATIONAL", "TECHNOLOGY", "FINANCIAL_CRIME", "CONDUCT", "DATA_PRIVACY", "REPORTING"], FREQ = ["EVENT_DRIVEN", "DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "SEMI_ANNUAL", "ANNUAL", "CONTINUOUS"];
+const MATRIX: Record<string, string> = { HIGHHIGH: "CRITICAL", HIGHMEDIUM: "HIGH", MEDIUMHIGH: "HIGH", MEDIUMMEDIUM: "MEDIUM", HIGHLOW: "MEDIUM", LOWHIGH: "MEDIUM", MEDIUMLOW: "LOW", LOWMEDIUM: "LOW", LOWLOW: "LOW" };
+type Tab = "all" | "fix" | "none" | "risks";
+const obLabel = (o: Obligation) => [o.id, `${o.citation.canonical_number} ${o.citation.number_label}: ${o.summary?.slice(0, 70)}`] as [string, string];
 
 export function Kontrol({ ctx, selected }: { ctx: Ctx; selected?: string }) {
-  const [obs] = useLoad<Obligation[]>(() => api("/compliance/obligations"), [], ctx.notify);
-  const [risks, reloadR] = useLoad<Risk[]>(() => api("/compliance/risks"), [], ctx.notify);
-  const [controls, reloadC] = useLoad<Control[]>(() => api("/compliance/controls"), [], ctx.notify);
-  const [users] = useLoad<User[]>(() => api("/users"), [], ctx.notify);
-  const [rf, setRf] = useState({ obligation_id: "", title: "", severity: "MEDIUM" });
-  const [cf, setCf] = useState({ risk_id: "", title: "", owner_id: "" });
-  const reload = () => { reloadR(); reloadC(); };
-  const { run, busy } = useAction(ctx.notify, reload);
-  const officer = can(ctx.me.role, "risk_control_write");
-  const active = (obs || []).filter(o => ["ACTIVE", "REVIEW_REQUIRED"].includes(o.state));
-  const owners = (users || []).filter(u => ["BUSINESS_CONTROL_OWNER", "COMPLIANCE_OFFICER"].includes(u.role));
-  const sel = selected || controls?.[0]?.id;
-
-  return <>
-    <PageHead crumbs="Kepatuhan" title="Risiko & kontrol" intro="Petakan kewajiban aktif ke risiko dan kontrol yang bertuan. Kontrol membutuhkan bukti yang diterima sebelum dapat diasesmen." />
-    {officer && <div className="cols-even">
-      <section className="panel"><h2>Tambah risiko</h2><div className="form">
-        <label className="field">Kewajiban<select value={rf.obligation_id} onChange={e => setRf({ ...rf, obligation_id: e.target.value })}><option value="">Pilih kewajiban aktif</option>{active.map(o => <option key={o.id} value={o.id}>{o.citation.number_label} · {o.summary?.slice(0, 80)}</option>)}</select></label>
-        <div className="form-2"><label className="field">Judul risiko<input value={rf.title} onChange={e => setRf({ ...rf, title: e.target.value })} placeholder="Laporan insiden terlambat" /></label>
-          <label className="field">Tingkat<select value={rf.severity} onChange={e => setRf({ ...rf, severity: e.target.value })}>{["CRITICAL", "HIGH", "MEDIUM", "LOW"].map(s => <option key={s}>{s}</option>)}</select></label></div>
-        <div><button className="btn primary" disabled={busy || !rf.obligation_id || !rf.title} onClick={() => run(async () => { await api("/compliance/risks", { body: rf }); setRf({ obligation_id: "", title: "", severity: "MEDIUM" }); }, "Risiko ditambahkan.")}>Tambah risiko</button></div>
-      </div></section>
-      <section className="panel"><h2>Tambah kontrol</h2><div className="form">
-        <label className="field">Risiko yang dimitigasi<select value={cf.risk_id} onChange={e => setCf({ ...cf, risk_id: e.target.value })}><option value="">Tanpa risiko</option>{(risks || []).map(r => <option key={r.id} value={r.id}>{r.title}</option>)}</select></label>
-        <div className="form-2"><label className="field">Nama kontrol<input value={cf.title} onChange={e => setCf({ ...cf, title: e.target.value })} placeholder="Eskalasi insiden otomatis ≤ 12 jam" /></label>
-          <label className="field">Pemilik kontrol<select value={cf.owner_id} onChange={e => setCf({ ...cf, owner_id: e.target.value })}><option value="">Belum ditetapkan</option>{owners.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}</select></label></div>
-        <div><button className="btn primary" disabled={busy || !cf.title} onClick={() => run(async () => { const r = await api("/compliance/controls", { body: { ...cf, risk_id: cf.risk_id || null, owner_id: cf.owner_id || null } }); setCf({ risk_id: "", title: "", owner_id: "" }); ctx.go(`kontrol/${r.id}`); }, "Kontrol ditambahkan.")}>Tambah kontrol</button></div>
-      </div></section>
-    </div>}
-    <div className="cols">
-      <div>
-        <section className="panel"><h2>Pustaka kontrol</h2>
-          {controls?.length ? <div className="tablewrap"><table className="data"><thead><tr><th>Kontrol</th><th>Pemilik</th><th>Kewajiban</th><th>Bukti diterima</th><th>Asesmen terakhir</th></tr></thead>
-            <tbody>{controls.map(c => <tr key={c.id} className={`clickable ${c.id === sel ? "selected" : ""}`} onClick={() => ctx.go(`kontrol/${c.id}`)}>
-              <td><b>{c.title}</b>{c.source_changed && <> <span className="badge red" title="Pasal sumber berubah material; asesmen ulang diperlukan">Sumber berubah</span></>}{c.risk_title && <div className="small muted">Risiko: {c.risk_title}</div>}</td>
-              <td>{c.owner || <span className="badge red">Kosong</span>}</td><td>{c.obligation_ids.length}</td>
-              <td>{c.evidence_accepted}/{c.evidence_count}{c.evidence_pending > 0 && <div className="small muted">{c.evidence_pending} menunggu</div>}</td>
-              <td>{c.latest_assessment ? <><Status s={c.latest_assessment} /><div className="small muted"><Status s={c.latest_assessment_state} /></div></> : "—"}</td>
-            </tr>)}</tbody></table></div> : <Empty>Belum ada kontrol.</Empty>}
-        </section>
-        <section className="panel"><h2>Register risiko</h2>
-          {risks?.length ? <ul className="list">{risks.map(r => <li key={r.id} className="between"><div><div className="title">{r.title}</div><div className="sub">{r.obligation_summary}</div></div><Sev s={r.severity} /></li>)}</ul> : <Empty>Belum ada risiko.</Empty>}
-        </section>
-      </div>
-      <aside className="detail">{sel ? <ControlDetail key={sel} id={sel} ctx={ctx} active={active} owners={owners} onChange={reload} /> : <Empty>Pilih kontrol untuk melihat bukti dan asesmennya.</Empty>}</aside>
-    </div>
-  </>;
+  const [obs] = useLoad<Obligation[]>(() => api("/compliance/obligations"), [], ctx.notify), [risks, reloadR] = useLoad<Risk[]>(() => api("/compliance/risks"), [], ctx.notify), [controls, reloadC, err] = useLoad<Control[]>(() => api("/compliance/controls"), [], ctx.notify), [users] = useLoad<User[]>(() => api("/users"), [], ctx.notify);
+  const [tab, setTab] = useState<Tab>("all"), [q, setQ] = useState(""), [own, setOwn] = useState(""), [add, setAdd] = useState<"" | "risk" | "control">(""), [risk, setRisk] = useState("");
+  const reload = () => { reloadR(); reloadC(); }, officer = can(ctx.me.role, "risk_control_write"), active = (obs || []).filter(o => ["ACTIVE", "REVIEW_REQUIRED"].includes(o.state)), owners = (users || []).filter(u => ["BUSINESS_CONTROL_OWNER", "COMPLIANCE_OFFICER"].includes(u.role)).map(u => [u.id, u.username] as [string, string]);
+  if (selected) return <ControlDetail id={selected} ctx={ctx} active={active} all={obs || []} risks={risks || []} owners={owners} onChange={reload} />;
+  const all = controls || [], IN: Record<Tab, (c: Control) => boolean> = { all: () => true, fix: c => ["INEFFECTIVE", "PARTIALLY_EFFECTIVE"].includes(c.latest_assessment || "") || !!c.source_changed || !c.owner, none: c => !c.latest_assessment, risks: () => false }, term = q.trim().toLowerCase();
+  const rows = all.filter(c => IN[tab](c) && (!own || (c.owner || "none") === own) && (!term || `${c.title} ${c.risk_title || ""}`.toLowerCase().includes(term))), shownRisk = risks?.find(r => r.id === risk);
+  return <><PageHead title="Risks and controls" intro="How the organisation makes sure that each obligation is met. A control needs accepted evidence before it can be assessed.">{officer && <><button className="btn" onClick={() => setAdd("risk")}>Add risk</button><button className="btn primary" onClick={() => setAdd("control")}>Add control</button></>}</PageHead>
+    {add === "risk" && <Dialog wide title="Add a risk" onClose={() => setAdd("")}><RiskForm ctx={ctx} active={active} owners={owners} onDone={() => { setAdd(""); reload(); setTab("risks"); }} /></Dialog>}
+    {add === "control" && <Dialog wide title="Add a control" onClose={() => setAdd("")}><ControlForm ctx={ctx} risks={risks || []} owners={owners} onDone={id => { setAdd(""); reload(); ctx.go(`kontrol/${id}`); }} /></Dialog>}
+    {shownRisk && <Dialog wide title={shownRisk.title} onClose={() => setRisk("")}><RiskDetail r={shownRisk} officer={officer} ctx={ctx} onDone={() => { setRisk(""); reload(); }} /></Dialog>}
+    <section className="panel flush">{!controls ? <Waiting what="controls" err={err} retry={reload} /> : <><Tabs<Tab> value={tab} onChange={setTab} items={[["all", "All controls", all.length], ["fix", "Need attention", all.filter(IN.fix).length], ["none", "Not assessed", all.filter(IN.none).length], ["risks", "Risk register", risks?.length]]} />
+      <div className="filters"><Text label="Search" value={q} onChange={setQ} placeholder={tab === "risks" ? "Word in the risk" : "Word in the control or risk"} />{tab !== "risks" && <Select label="Owner" empty="All owners" value={own} onChange={setOwn} options={[["none", "No owner"], ...([...new Set(all.map(c => c.owner).filter(Boolean) as string[])].sort().map(x => [x, x]) as [string, string][])]} />}</div>
+      {tab === "risks" ? <Table head={["Risk", "Level", "Residual", "Owner"]} empty="There are no risks yet." rows={(risks || []).filter(r => !term || `${r.title} ${r.obligation_summary}`.toLowerCase().includes(term)).map(r => ({ id: r.id, main: r.title, sub: r.obligation_summary, open: () => setRisk(r.id), cells: [r.state === "RETIRED" ? <Status s="RETIRED" /> : <Sev s={r.severity} />, r.residual_rating ? vocab(r.residual_rating) : "Not rated", r.owner || "Not set"] }))} />
+        : <Table head={["Control", "Owner", "Evidence", "Latest assessment"]} empty={all.length ? "No control matches this view." : "There are no controls yet."} rows={rows.map(c => ({ id: c.id, main: c.title, sub: c.source_changed ? <span className="danger-text">The source provision changed; assess this control again.</span> : plural(c.obligation_ids.length, "obligation"), open: () => ctx.go(`kontrol/${c.id}`), cells: [c.owner || <span className="st red">No owner</span>, <>{c.evidence_accepted} of {c.evidence_count} accepted{c.evidence_pending > 0 && <div className="small warn-text">{c.evidence_pending} to review</div>}</>, c.lifecycle_state && c.lifecycle_state !== "ACTIVE" ? <Status s={c.lifecycle_state} /> : <><Status s={c.latest_assessment || "NOT_ASSESSED"} />{c.latest_assessment_state && <div className="small muted">{stateLabel(c.latest_assessment_state)}</div>}</>] }))} />}</>}</section></>;
 }
 
-function ControlDetail({ id, ctx, active, owners, onChange }: { id: string; ctx: Ctx; active: Obligation[]; owners: User[]; onChange: () => void }) {
-  const [c, reload] = useLoad<any>(() => api(`/compliance/controls/${id}`), [id], ctx.notify);
-  const [desc, setDesc] = useState("");
-  const [af, setAf] = useState({ design_result: "EFFECTIVE", operating_result: "EFFECTIVE", design_rationale: "", operating_rationale: "", period_start: "", period_end: "", scope: "", risk_rating: "MEDIUM", next_review_date: "" });
-  const { run, busy } = useAction(ctx.notify, () => { reload(); onChange(); });
-  if (!c) return <div className="panel">Memuat…</div>;
-  const role = ctx.me.role, officer = can(role, "assess");
-  const isOwner = role === "BUSINESS_CONTROL_OWNER" && c.owner_id === ctx.me.user_id;
-  const upload = (e: ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0]; if (!f) return; const form = new FormData(); form.append("file", f); form.append("description", desc);
-    run(async () => { await api(`/compliance/controls/${id}/evidence`, { form }); setDesc(""); }, "Bukti diunggah dan menunggu tinjauan Pejabat Kepatuhan."); e.target.value = "";
-  };
-  const unmapped = active.filter(o => !c.obligation_ids.includes(o.id));
-  return <section className="panel">
-    <h2>{c.title}</h2>
-    <p className="muted small" style={{ marginTop: 2 }}>Pemilik: {c.owner || "belum ditetapkan"} · {c.obligation_ids.length} kewajiban terpetakan</p>
-    {officer && <div className="form-2" style={{ marginTop: 10 }}>
-      <label className="field">Tetapkan pemilik<select value={c.owner_id || ""} onChange={e => e.target.value && run(() => api(`/compliance/controls/${id}/owner`, { body: { owner_id: e.target.value } }), "Pemilik kontrol ditetapkan.")}><option value="">Pilih…</option>{owners.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}</select></label>
-      <label className="field">Petakan ke kewajiban<select value="" onChange={e => e.target.value && run(() => api(`/compliance/obligations/${e.target.value}/controls/${id}`, { body: {} }), "Kontrol dipetakan ke kewajiban.")}><option value="">Pilih kewajiban aktif…</option>{unmapped.map(o => <option key={o.id} value={o.id}>{o.citation.number_label} · {o.summary?.slice(0, 60)}</option>)}</select></label>
-    </div>}
+/** The risk level always follows likelihood x impact (FRD FR-RCM-001). */
+function RiskForm({ ctx, active, owners, onDone }: { ctx: Ctx; active: Obligation[]; owners: [string, string][]; onDone: () => void }) {
+  const [f, setF] = useState({ obligation_id: "", title: "", description: "", category: "REGULATORY", likelihood: "MEDIUM", impact: "MEDIUM", owner_id: "" }), [dup, setDup] = useState(false), { run, busy } = useAction(ctx.notify, onDone), set = (k: keyof typeof f) => (v: string) => { setF({ ...f, [k]: v }); setDup(false); };
+  const save = () => run(async () => { try { await api("/compliance/risks", { body: { ...f, description: f.description || null, acknowledge_duplicate: dup } }); } catch (e) { if (e instanceof ApiError && e.code === "DUPLICATE_RISK") setDup(true); throw e; } }, "Risk added.");
+  return <Form onSubmit={save}><Select label="Obligation" required value={f.obligation_id} options={active.map(obLabel)} onChange={set("obligation_id")} /><Text label="Risk" required value={f.title} onChange={set("title")} placeholder="For example: incident report sent late" /><Text label="Description (optional)" rows={2} value={f.description} onChange={set("description")} />
+    <div className="cols2"><Select label="Likelihood" empty={null} value={f.likelihood} options={LEVELS} onChange={set("likelihood")} /><Select label="Impact" empty={null} value={f.impact} options={LEVELS} onChange={set("impact")} /><Select label="Category" empty={null} value={f.category} options={CATEGORIES} onChange={set("category")} /><Select label="Owner" required value={f.owner_id} options={owners} onChange={set("owner_id")} /></div>
+    <p>Risk level: <Sev s={MATRIX[f.likelihood + f.impact]} /></p>{dup && <Note tone="warn">A similar risk already exists for this obligation. Add it only if it is really different.</Note>}<div><Submit busy={busy}>{dup ? "Add anyway" : "Add risk"}</Submit></div></Form>;
+}
+function RiskDetail({ r, officer, ctx, onDone }: { r: Risk; officer: boolean; ctx: Ctx; onDone: () => void }) {
+  const [res, setRes] = useState(r.residual_rating || ""), [l, setL] = useState(r.likelihood || ""), [i, setI] = useState(r.impact || ""), { run, busy } = useAction(ctx.notify, onDone), url = `/compliance/risks/${r.id}`;
+  return <><Facts rows={[["Obligation", <a href={`#/kewajiban/${r.obligation_id}`}>{r.obligation_summary}</a>], ["Description", r.description], ["Category", vocab(r.category)], ["Level", <Sev s={r.severity} />], ["Owner", r.owner || "Not set"], ["Retired", r.retired_reason]]} />
+    {officer && r.state !== "RETIRED" && <Form onSubmit={() => run(() => api(url, { method: "PATCH", body: { likelihood: l, impact: i, ...(res ? { residual_rating: res } : {}) } }), "Risk rating updated.")}><div className="cols2"><Select label="Likelihood" required value={l} options={LEVELS} onChange={setL} /><Select label="Impact" required value={i} options={LEVELS} onChange={setI} /><Select label="Residual risk" value={res} empty="Not rated" options={["CRITICAL", ...LEVELS]} onChange={setRes} /></div>
+      <div className="acts"><Submit busy={busy}>Save rating</Submit><button type="button" className="btn danger-text" disabled={busy} onClick={async () => { const reason = await ask({ title: "Retire this risk?", body: "It stays in the history but is no longer used.", button: "Retire", danger: true, reason: "Reason" }); if (reason) run(() => api(`${url}/retire`, { body: { reason } }), "Risk retired."); }}>Retire</button></div></Form>}</>;
+}
 
-    <h3 style={{ fontSize: 17, marginTop: 18 }}>Bukti</h3>
-    {c.evidence.length ? c.evidence.map((e: Evidence) => <EvidenceRow key={e.id} e={e} ctx={ctx} onDone={() => { reload(); onChange(); }} />) : <p className="muted small">Belum ada bukti.</p>}
-    {(officer || isOwner) && <div className="form" style={{ marginTop: 10 }}>
-      <label className="field">Keterangan bukti<input value={desc} onChange={e => setDesc(e.target.value)} placeholder="Log eskalasi insiden Oktober 2026 (sintetis)" /></label>
-      <label className="field">Unggah berkas<input type="file" onChange={upload} disabled={busy} /></label>
-    </div>}
+/** A control stays a draft until it has an owner and an expected evidence type (FRD FR-RCM-002). */
+function ControlForm({ ctx, risks, owners, onDone, edit }: { ctx: Ctx; risks: Risk[]; owners: [string, string][]; onDone: (id: string) => void; edit?: Control }) {
+  const s = (k: keyof Control) => String(edit?.[k] ?? ""), init = { title: s("title"), description: s("description"), control_type: s("control_type"), automation_level: s("automation_level"), frequency: s("frequency"), responsible_function: s("responsible_function"), expected_evidence_type: s("expected_evidence_type"), procedure_reference: s("procedure_reference"), risk_id: "", owner_id: "" };
+  const [f, setF] = useState(init), { run, busy } = useAction(ctx.notify), set = (k: keyof typeof init) => (v: string) => setF({ ...f, [k]: v });
+  const save = () => run(async () => {
+    const { risk_id, owner_id, ...rest } = f, body = Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, v.trim() || null]));
+    if (edit) { await api(`/compliance/controls/${edit.id}`, { method: "PATCH", body: Object.fromEntries(Object.entries(body).filter(([k, v]) => (v ?? "") !== init[k as keyof typeof init])) }); onDone(edit.id); }
+    else { const r = await api("/compliance/controls", { body: { ...body, risk_id: risk_id || null, owner_id: owner_id || null } }); onDone(r.id); }
+  }, edit ? "Control updated." : "Control added.");
+  return <Form onSubmit={save}><Text label="Control name" required value={f.title} onChange={set("title")} placeholder="For example: automatic incident escalation" /><Text label="Description" rows={2} value={f.description} onChange={set("description")} />
+    <div className="cols2"><Select label="Type" value={f.control_type} options={["PREVENTIVE", "DETECTIVE", "CORRECTIVE"]} onChange={set("control_type")} /><Select label="Automation" value={f.automation_level} options={["MANUAL", "SEMI_AUTOMATED", "AUTOMATED"]} onChange={set("automation_level")} /><Select label="Frequency" value={f.frequency} options={FREQ} onChange={set("frequency")} />
+      <Text label="Responsible function" value={f.responsible_function} onChange={set("responsible_function")} placeholder="For example: IT Division" /><Text label="Expected evidence" value={f.expected_evidence_type} onChange={set("expected_evidence_type")} placeholder="For example: escalation log" hint="Needed before the control becomes active" /><Text label="Procedure reference" value={f.procedure_reference} onChange={set("procedure_reference")} placeholder="For example: SOP-TI-014" />
+      {!edit && <><Select label="Owner" value={f.owner_id} options={owners} onChange={set("owner_id")} hint="Needed before the control becomes active" /><Select label="Risk it reduces" empty="None" value={f.risk_id} options={risks.filter(r => r.state !== "RETIRED").map(r => [r.id, r.title])} onChange={set("risk_id")} /></>}</div><div><Submit busy={busy}>{edit ? "Save changes" : "Add control"}</Submit></div></Form>;
+}
+/** Partial coverage must say what is not covered (FRD FR-RCM-003). */
+function MapForm({ ctx, controlId, options, onDone, edit }: { ctx: Ctx; controlId: string; options: Obligation[]; onDone: () => void; edit?: Mapping }) {
+  const [f, setF] = useState({ ob: edit?.obligation_id || "", coverage: (edit?.coverage as string) || "FULL", rationale: edit?.rationale || "", gap_description: edit?.gap_description || "" }), { run, busy } = useAction(ctx.notify, onDone), partial = f.coverage === "PARTIAL";
+  return <Form onSubmit={() => run(() => api(`/compliance/obligations/${f.ob}/controls/${controlId}`, { method: edit ? "PUT" : "POST", body: { coverage: f.coverage, rationale: f.rationale || null, gap_description: partial ? f.gap_description : null } }), edit ? "Mapping confirmed." : "Control mapped to the obligation.")}>{!edit && <Select label="Active obligation" required value={f.ob} options={options.map(obLabel)} onChange={ob => setF({ ...f, ob })} />}<Select label="Coverage" empty={null} value={f.coverage} options={["FULL", "PARTIAL"]} onChange={coverage => setF({ ...f, coverage })} />
+    {partial && <Text label="What is not covered?" required value={f.gap_description} onChange={gap_description => setF({ ...f, gap_description })} placeholder="For example: branch offices" />}<Text label="Basis of the mapping (optional)" value={f.rationale} onChange={rationale => setF({ ...f, rationale })} /><div><Submit busy={busy}>{edit ? "Save mapping" : "Map control"}</Submit></div></Form>;
+}
 
-    <h3 style={{ fontSize: 17, marginTop: 18 }}>Asesmen</h3>
-    {c.assessments.length ? <ul className="list">{c.assessments.map((a: Assessment) => <li key={a.id}>
-      <div className="between"><span className="small">{fmtTime(a.assessed_at)} oleh {a.assessed_by}</span><Status s={a.state} /></div>
-      <div className="row small" style={{ marginTop: 4 }}>Desain <Status s={a.design_result} /> Operasional <Status s={a.operating_result} /></div>
-      {a.return_reason && a.state === "CONCLUDED" && <p className="small" style={{ color: "var(--red)" }}>Dikembalikan: {a.return_reason}</p>}
-      {officer && a.state === "CONCLUDED" && <button className="btn sm" style={{ marginTop: 6 }} disabled={busy} onClick={() => run(() => api(`/compliance/assessments/${a.id}/submit`, { method: "POST" }), "Asesmen diajukan untuk sign-off Manajer Kepatuhan.")}>Ajukan sign-off</button>}
-    </li>)}</ul> : <p className="muted small">Belum diasesmen.</p>}
-    {officer && <div className="decision">
-      <h4>Catat kesimpulan asesmen</h4>
-      {c.evidence_accepted === 0 && <p className="small" style={{ color: "var(--amber)", marginTop: 0 }}>Butuh minimal satu bukti berstatus Diterima.</p>}
-      <div className="form">
-        <div className="form-2">
-          <label className="field">Efektivitas desain<select value={af.design_result} onChange={e => setAf({ ...af, design_result: e.target.value })}>{["EFFECTIVE", "PARTIALLY_EFFECTIVE", "INEFFECTIVE", "NOT_ASSESSED"].map(x => <option key={x} value={x}>{x}</option>)}</select></label>
-          <label className="field">Efektivitas operasional<select value={af.operating_result} onChange={e => setAf({ ...af, operating_result: e.target.value })}>{["EFFECTIVE", "PARTIALLY_EFFECTIVE", "INEFFECTIVE", "NOT_TESTED", "NOT_APPLICABLE"].map(x => <option key={x} value={x}>{x}</option>)}</select></label>
-        </div>
-        <label className="field">Rasional desain<textarea value={af.design_rationale} onChange={e => setAf({ ...af, design_rationale: e.target.value })} /></label>
-        <label className="field">Rasional operasional<textarea value={af.operating_rationale} onChange={e => setAf({ ...af, operating_rationale: e.target.value })} placeholder="mis. 18 dari 20 sampel sesuai" /></label>
-        <span className="hint">Hasil sebagian efektif atau tidak efektif otomatis memunculkan temuan yang tertaut ke asesmen ini.</span>
-        {([["period_start", "Awal periode", "date"], ["period_end", "Akhir periode", "date"], ["scope", "Ruang lingkup", "text"], ["next_review_date", "Tinjauan berikutnya", "date"]] as const).map(([k, label, type]) =>
-        <label className="field" key={k}>{label}<input type={type} value={af[k]} onChange={e => setAf({ ...af, [k]: e.target.value })} /></label>)}
-        <label className="field">Peringkat risiko<select value={af.risk_rating} onChange={e => setAf({ ...af, risk_rating: e.target.value })}>{["HIGH", "MEDIUM", "LOW"].map(x => <option key={x}>{x}</option>)}</select></label>
-        <div><button className="btn primary" disabled={busy || !af.design_rationale || !af.operating_rationale || c.evidence_accepted === 0}        
-          onClick={() => run(async () => { const r = await api(`/compliance/controls/${id}/assessments`, { body: Object.fromEntries(Object.entries(af).filter(([, v]) => v)) }); setAf({ ...af, design_rationale: "", operating_rationale: "" }); if (r.finding_id) ctx.notify("ok", "Asesmen dicatat dan temuan otomatis dibuat. Lihat Register temuan."); }, "Asesmen dicatat.")}>Simpan kesimpulan</button></div>
-      </div>
-    </div>}
-  </section>;
+function ControlDetail({ id, ctx, active, all, risks, owners, onChange }: { id: string; ctx: Ctx; active: Obligation[]; all: Obligation[]; risks: Risk[]; owners: [string, string][]; onChange: () => void }) {
+  const [c, load, err] = useLoad<any>(() => api(`/compliance/controls/${id}`), [id], ctx.notify), [panel, setPanel] = useState<"" | "edit" | "map" | "request" | "upload" | "owner" | "assess">(""), [mapEdit, setMapEdit] = useState<Mapping | null>(null), [owner, setOwner] = useState("");
+  const reload = () => { load(); onChange(); }, { run, busy } = useAction(ctx.notify, reload), back = <PageHead title="Control" trail={[["Risks and controls", "kontrol"]]} />;
+  if (!c) return <>{back}<Panel flush><Waiting what="control" err={err} retry={load} /></Panel></>;
+  const role = ctx.me.role, retired = c.lifecycle_state === "RETIRED", officer = can(role, "assess") && !retired, mine = role === "BUSINESS_CONTROL_OWNER" && c.owner_id === ctx.me.user_id, done = () => { setPanel(""); setMapEdit(null); reload(); }, close = () => setPanel(""), ready = c.assessments.find((a: Assessment) => a.state === "CONCLUDED"), toReview = c.evidence.filter((e: Evidence) => e.state === "SUBMITTED").length;
+  return <><PageHead title={c.title} trail={[["Risks and controls", "kontrol"]]} intro={<><Status s={c.lifecycle_state} /> · Owner: {c.owner || "not set"}</>}>{officer && <><button className="btn" onClick={() => setPanel("edit")}>Edit</button><button className="btn" onClick={() => setPanel("owner")}>{c.owner_id ? "Change owner" : "Set owner"}</button></>}</PageHead>
+    {c.lifecycle_state === "DRAFT" && <Note tone="warn">This control is still a draft. Set the owner and the expected evidence to make it active.</Note>}{retired && <Note tone="warn">Retired: {c.retired_reason}</Note>}{c.source_changed && <Note tone="warn">The source provision changed materially. Assess this control again.</Note>}
+    {role === "COMPLIANCE_MANAGER" && c.assessments.some((a: Assessment) => a.state === "PENDING_SIGNOFF") && <Next title="An assessment is waiting for your sign-off"><div><button className="btn primary" onClick={() => ctx.go("asesmen")}>Open assessments</button></div></Next>}
+    {officer && (ready ? <Next title="Submit the assessment for sign-off" text={`Concluded by ${ready.assessed_by}, ${fmtTime(ready.assessed_at)}.${ready.return_reason ? ` Returned earlier: ${ready.return_reason}` : ""}`}><div><button className="btn primary" disabled={busy} onClick={() => run(() => api(`/compliance/assessments/${ready.id}/submit`, { method: "POST" }), "Assessment submitted to the Compliance Manager.")}>Submit for sign-off</button></div></Next>
+      : toReview ? <Next title={`Review ${plural(toReview, "evidence file")}`} text="Open the file, compare it with what the control should prove, then accept or reject it below." /> : c.evidence_accepted > 0 ? <Next title="Assess this control" text="There is accepted evidence, so you can conclude the design and operating effectiveness."><div><button className="btn primary" onClick={() => setPanel("assess")}>Start assessment</button></div></Next>
+        : c.owner_id ? <Next title="Ask for evidence" text="The control can be assessed after you accept at least one evidence file."><div><button className="btn primary" onClick={() => setPanel("request")}>Request evidence</button></div></Next> : <Next title="Set an owner first" text="Someone must be accountable for the control before evidence can be requested."><div><button className="btn primary" onClick={() => setPanel("owner")}>Set owner</button></div></Next>)}
+    <div className="split"><div className="stack">
+      <Panel title="Evidence" sub={`${c.evidence_accepted} of ${plural(c.evidence.length, "file")} accepted`} side={<span className="acts">{officer && c.owner_id && <button className="btn" onClick={() => setPanel("request")}>Request</button>}{(officer || (mine && !retired)) && <button className="btn" onClick={() => setPanel("upload")}>Upload</button>}</span>}>{c.evidence.length ? <ul className="list">{c.evidence.map((e: Evidence) => <li key={e.id}><EvidenceRow e={e} ctx={ctx} onDone={reload} /></li>)}</ul> : <Empty>There is no evidence yet.</Empty>}</Panel>
+      <Panel title="Assessments" side={officer && c.evidence_accepted > 0 && <button className="btn" onClick={() => setPanel("assess")}>New assessment</button>}>{c.assessments.length ? <ul className="list">{c.assessments.map((a: Assessment) => <li key={a.id}><div className="between"><b>{fmtDate(a.assessed_at)}, by {a.assessed_by}</b><Status s={a.state} /></div><span className="row">Design: <Status s={a.design_result} /> Operating: <Status s={a.operating_result} /></span>{a.return_reason && <span className="danger-text">Returned: {a.return_reason}</span>}</li>)}</ul> : <Empty>This control has not been assessed yet.</Empty>}</Panel></div>
+      <aside className="stack"><Panel title="Details"><Facts rows={[["Description", c.description], ["Type", c.control_type && vocab(c.control_type)], ["Automation", c.automation_level && vocab(c.automation_level)], ["Frequency", c.frequency && vocab(c.frequency)], ["Responsible function", c.responsible_function], ["Expected evidence", c.expected_evidence_type || "Not set"], ["Procedure", c.procedure_reference]]} />{officer && <div><ReasonBox label="Reason" button="Retire control" note="Its obligations will be marked for review. This cannot be undone." danger busy={busy} onSubmit={reason => run(() => api(`/compliance/controls/${id}/retire`, { body: { reason } }), "Control retired.")} /></div>}</Panel>
+        <Panel title="Obligations it covers" side={officer && <button className="btn" onClick={() => setPanel("map")}>Add</button>}>{c.mappings?.length ? <ul className="list">{c.mappings.map((m: Mapping) => { const o = all.find(x => x.id === m.obligation_id); return <li key={m.obligation_id}><a href={`#/kewajiban/${m.obligation_id}`}>{o?.summary || "Open the obligation"}</a>{o && <Cite c={o.citation} onOpen={ctx.openCite} />}<span className="between"><span>{vocab(m.coverage)} coverage{m.state !== "CONFIRMED" && <>. <Status s={m.state} /></>}</span>{officer && <button className="link" onClick={() => setMapEdit(m)}>Review mapping</button>}</span>{m.gap_description && <span className="warn-text">Not covered: {m.gap_description}</span>}{m.rationale && <span className="muted">{m.rationale}</span>}</li>; })}</ul> : <Empty>No obligation is mapped yet.</Empty>}</Panel></aside></div>
+    {panel === "edit" && <Dialog wide title="Edit control" onClose={close}><ControlForm ctx={ctx} risks={risks} owners={owners} edit={c} onDone={done} /></Dialog>}{panel === "map" && <Dialog title="Map to an obligation" onClose={close}><MapForm ctx={ctx} controlId={id} options={active.filter(o => !c.obligation_ids.includes(o.id))} onDone={done} /></Dialog>}{mapEdit && <Dialog title="Review mapping" onClose={() => setMapEdit(null)}><MapForm ctx={ctx} controlId={id} options={[]} edit={mapEdit} onDone={done} /></Dialog>}
+    {panel === "request" && <Dialog wide title="Request evidence" onClose={close}><NewRequest ctx={ctx} controlId={id} onDone={done} /></Dialog>}{panel === "upload" && <Dialog wide title="Upload evidence" onClose={close}><UnggahBukti ctx={ctx} path={`/compliance/controls/${id}/evidence`} expected={c.expected_evidence_type} supersedes={c.evidence.filter((e: Evidence) => ["ACCEPTED", "EXPIRED"].includes(e.state))} onDone={done} /></Dialog>}
+    {panel === "owner" && <Dialog title="Set the control owner" onClose={close}><Form onSubmit={() => run(() => api(`/compliance/controls/${id}/owner`, { body: { owner_id: owner } }), "Owner set. Their confirmation is pending.").then(ok => ok && close())}><Select label="Owner" required value={owner} options={owners.filter(([x]) => x !== c.owner_id)} onChange={setOwner} hint="They receive a notification with the obligations behind this control" /><div><Submit busy={busy}>Set owner</Submit></div></Form></Dialog>}
+    {panel === "assess" && <Dialog wide title="Assess the control" onClose={close}><AssessForm c={c} all={all} ctx={ctx} onDone={done} /></Dialog>}</>;
+}
+
+/** Shows the cited provision next to the conclusion (FRD FR-CAS-002, criterion 3). */
+function AssessForm({ c, all, ctx, onDone }: { c: any; all: Obligation[]; ctx: Ctx; onDone: () => void }) {
+  const [f, setF] = useState({ design_result: "", operating_result: "", design_rationale: "", operating_rationale: "", period_start: "", period_end: "", scope: "", risk_rating: "MEDIUM", next_review_date: "" }), { run, busy } = useAction(ctx.notify, onDone), set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v }), o = all.find(x => c.obligation_ids.includes(x.id));
+  return <Form onSubmit={() => run(async () => { const r = await api(`/compliance/controls/${c.id}/assessments`, { body: Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }); if (r.finding_id) ctx.notify("ok", "A finding was created from this result. See Findings."); }, "Assessment saved. Submit it for sign-off when ready.")}>
+    {o && <div className="note"><b>{o.citation.canonical_number} {o.citation.number_label}</b><p className="law compact" lang="id">{o.original_text}</p></div>}
+    <div className="cols2"><Select label="Design effectiveness" required value={f.design_result} options={["EFFECTIVE", "PARTIALLY_EFFECTIVE", "INEFFECTIVE", "NOT_ASSESSED"].map(x => [x, stateLabel(x)])} onChange={set("design_result")} /><Select label="Operating effectiveness" required value={f.operating_result} options={["EFFECTIVE", "PARTIALLY_EFFECTIVE", "INEFFECTIVE", "NOT_TESTED", "NOT_APPLICABLE"].map(x => [x, stateLabel(x)])} onChange={set("operating_result")} /></div>
+    <Text label="Why is the design rated this way?" required rows={2} value={f.design_rationale} onChange={set("design_rationale")} /><Text label="Why is the operation rated this way?" required rows={2} value={f.operating_rationale} onChange={set("operating_rationale")} placeholder="For example: 18 of 20 samples were correct" />
+    <div className="cols2"><Text label="Period start" type="date" value={f.period_start} onChange={set("period_start")} /><Text label="Period end" type="date" min={f.period_start || undefined} value={f.period_end} onChange={set("period_end")} /><Text label="Scope" value={f.scope} onChange={set("scope")} /><Select label="Risk rating" empty={null} value={f.risk_rating} options={LEVELS} onChange={set("risk_rating")} /><Text label="Next review" type="date" value={f.next_review_date} onChange={set("next_review_date")} /></div>
+    <p className="hint">A partially effective or ineffective result creates a finding automatically.</p><div><Submit busy={busy}>Save assessment</Submit></div></Form>;
 }
 
 export function EvidenceRow({ e, ctx, onDone }: { e: Evidence; ctx: Ctx; onDone: () => void }) {
-  const [why, setWhy] = useState("");
-  const { run, busy } = useAction(ctx.notify, onDone);
-  const review = (outcome: string) => run(() => api(`/compliance/evidence/${e.id}/review`, { body: { outcome, rationale: why } }), outcome === "ACCEPTED" ? "Bukti diterima dan kini tidak dapat diubah." : "Bukti ditolak.");
-  return <div className="evidence">
-    <div className="grow"><b>{e.filename}</b> <Status s={e.state} />
-      <div className="small muted">{e.description ? `${e.description} · ` : ""}{e.uploaded_by} · {fmtDate(e.uploaded_at)} · sha256 {e.sha256.slice(0, 10)}…</div>
-      <AiReview r={e.ai_review} />
-      {e.review_rationale && <div className="small">Tinjauan {e.reviewed_by}: {e.review_rationale}</div>}
-      {can(ctx.me.role, "evidence_review") && e.state === "SUBMITTED" && <div className="row" style={{ marginTop: 6 }}>
-        <input className="grow" value={why} onChange={x => setWhy(x.target.value)} placeholder="Rasional tinjauan (wajib)" />
-        <button className="btn sm primary" disabled={busy || !why.trim()} onClick={() => review("ACCEPTED")}>Terima</button>
-        <button className="btn sm danger" disabled={busy || !why.trim()} onClick={() => review("REJECTED")}>Tolak</button></div>}
-    </div>
-    {can(ctx.me.role, "evidence_download") && <button className="btn sm ghost" onClick={() => download(`/compliance/evidence/${e.id}/download`, e.filename).catch(x => ctx.notify("error", x.message))}>Unduh</button>}
-  </div>;
+  const { run, busy } = useAction(ctx.notify, onDone), reviewer = can(ctx.me.role, "evidence_review") && e.state === "SUBMITTED", own = e.uploaded_by === ctx.me.username;
+  const review = async (outcome: "ACCEPTED" | "REJECTED") => { const ok = outcome === "ACCEPTED", rationale = await ask(ok ? { title: "Accept this evidence?", body: "Accepted evidence cannot be changed or deleted.", button: "Accept", reason: "Why is it sufficient?" } : { title: "Reject this evidence?", body: "The owner sees your reason and must upload it again.", button: "Reject", danger: true, reason: "What is wrong or missing?" });
+    if (rationale) run(() => api(`/compliance/evidence/${e.id}/review`, { body: { outcome, rationale } }), ok ? "Evidence accepted." : "Evidence rejected. The owner was notified."); };
+  return <div className="tight"><div className="between"><b className="break">{e.filename}</b><Status s={e.state} /></div><span className="small muted">{[e.description, `${e.uploaded_by}, ${fmtDate(e.uploaded_at)}`, e.evidence_type, e.period_start && `period ${fmtDate(e.period_start)} to ${fmtDate(e.period_end)}`, e.source_system && `from ${e.source_system}`, e.valid_until && `valid until ${fmtDate(e.valid_until)}`].filter(Boolean).join(" · ")}</span>
+    <AiReview r={e.ai_review} />{e.review_rationale && <span>Reviewed by {e.reviewed_by}: {e.review_rationale}</span>}
+    <div className="acts">{can(ctx.me.role, "evidence_download") && <button className="btn" onClick={() => download(`/compliance/evidence/${e.id}/download`, e.filename).catch(x => ctx.notify("error", x.message))}>Download</button>}{reviewer && !own && <><button className="btn primary" disabled={busy} onClick={() => review("ACCEPTED")}>Accept</button><button className="btn" disabled={busy} onClick={() => review("REJECTED")}>Reject</button></>}</div>
+    {reviewer && own && <span className="hint">You uploaded this file, so another Compliance Officer must review it.</span>}</div>;
 }
 
+type ATab = "sign" | "ready" | "done";
 export function Asesmen({ ctx }: { ctx: Ctx }) {
-  const [rows, reload] = useLoad<Assessment[]>(() => api("/compliance/assessments"), [], ctx.notify);
-  const [reason, setReason] = useState<Record<string, string>>({});
-  const { run, busy } = useAction(ctx.notify, reload);
-  const manager = can(ctx.me.role, "signoff");
-  const pending = (rows || []).filter(a => a.state === "PENDING_SIGNOFF");
-  return <>
-    <PageHead crumbs="Kepatuhan" title="Asesmen & sign-off" intro="Pejabat Kepatuhan menyimpulkan efektivitas desain dan operasional; Manajer Kepatuhan memberi sign-off (titik kendali 4). Hanya asesmen bersign-off yang masuk skor kepatuhan." />
-    <section className="panel"><header><div><h2>Menunggu sign-off</h2><p>{pending.length} asesmen</p></div></header>
-      {pending.length ? <ul className="list">{pending.map(a => <li key={a.id}>
-        <div className="between"><div><div className="title">{a.control}</div><div className="sub">Asesor {a.assessed_by} · diajukan {a.submitted_by}</div></div>
-          <div className="row">Desain <Status s={a.design_result} /> Operasional <Status s={a.operating_result} /></div></div>
-          <p className="small muted">Periode {a.period_start || "—"} s.d. {a.period_end || "—"} · lingkup {a.scope || "—"} · risiko {a.risk_rating || "—"} · tinjauan berikutnya {a.next_review_date || "—"}</p>
-        <p className="small"><b>Rasional desain:</b> {a.design_rationale}<br /><b>Rasional operasional:</b> {a.operating_rationale}</p>
-        {manager && <div className="row">
-          <input className="grow" value={reason[a.id] || ""} onChange={e => setReason({ ...reason, [a.id]: e.target.value })} placeholder="Alasan (wajib bila dikembalikan)" />
-          <button className="btn primary" disabled={busy} onClick={() => run(() => api(`/compliance/assessments/${a.id}/signoff`, { body: { outcome: "APPROVED", reason: reason[a.id] } }), "Sign-off tercatat.")}>Beri sign-off</button>
-          <button className="btn danger" disabled={busy || !reason[a.id]} onClick={() => run(() => api(`/compliance/assessments/${a.id}/signoff`, { body: { outcome: "REJECTED", reason: reason[a.id] } }), "Asesmen dikembalikan ke asesor.")}>Kembalikan</button>
-        </div>}
-      </li>)}</ul> : <Empty>Tidak ada asesmen yang menunggu sign-off.</Empty>}
-    </section>
-    <section className="panel"><h2>Riwayat asesmen</h2>
-
-      {rows?.length ? <div className="tablewrap"><table className="data"><thead><tr><th>Kontrol</th><th>Desain</th><th>Operasional</th><th>Asesor</th><th>Sign-off</th><th>Status</th></tr></thead>
-        <tbody>{rows.map(a => <tr key={a.id} className="clickable" onClick={() => ctx.go(`kontrol/${a.control_id}`)}><td>{a.control}</td><td><Status s={a.design_result} /></td><td><Status s={a.operating_result} /></td>
-          <td>{a.assessed_by}<div className="small muted">{fmtDate(a.assessed_at)}</div></td><td>{a.signed_off_by || "—"}</td><td><Status s={a.state} /></td></tr>)}</tbody></table></div> : <Empty>Belum ada asesmen.</Empty>}
-    </section>
-  </>;
+  const [rows, reload, err] = useLoad<Assessment[]>(() => api("/compliance/assessments"), [], ctx.notify), manager = can(ctx.me.role, "signoff"), [pick, setTab] = useState<ATab | "">(""), [open, setOpen] = useState<Assessment | null>(null), { run, busy } = useAction(ctx.notify, () => { setOpen(null); reload(); });
+  const IN: Record<ATab, string> = { sign: "PENDING_SIGNOFF", ready: "CONCLUDED", done: "SIGNED_OFF" }, all = rows || [], n = (t: ATab) => all.filter(a => a.state === IN[t]).length, tab: ATab = pick || (manager ? (n("sign") ? "sign" : "done") : n("ready") ? "ready" : n("sign") ? "sign" : "done");
+  return <><PageHead title="Assessments" intro="Whether each control is well designed and works in practice. Only signed-off assessments count towards the compliance score." />
+    <section className="panel flush">{!rows ? <Waiting what="assessments" err={err} retry={reload} /> : <><Tabs<ATab> value={tab} onChange={setTab} items={[["ready", "Ready to submit", n("ready")], ["sign", "Waiting for sign-off", n("sign")], ["done", "Signed off", n("done")]]} />
+      <Table head={["Control", "Design", "Operating", "Assessed"]} empty="No assessment has this status." rows={all.filter(a => a.state === IN[tab]).map(a => ({ id: a.id, main: a.control || "Control", open: () => setOpen(a), cells: [<Status s={a.design_result} />, <Status s={a.operating_result} />, <>{fmtDate(a.assessed_at)}<div className="small muted">{a.assessed_by}</div></>] }))} /></>}</section>
+    {open && <Dialog wide title={open.control || "Assessment"} onClose={() => setOpen(null)}><Facts rows={[["Status", <Status s={open.state} />], ["Design", <><Status s={open.design_result} /><p>{open.design_rationale}</p></>], ["Operating", <><Status s={open.operating_result} /><p>{open.operating_rationale}</p></>], ["Period", open.period_start && `${fmtDate(open.period_start)} to ${fmtDate(open.period_end)}`], ["Scope", open.scope], ["Risk rating", open.risk_rating && vocab(open.risk_rating)], ["Assessed by", `${open.assessed_by}, ${fmtTime(open.assessed_at)}`], ["Signed off by", open.signed_off_by && `${open.signed_off_by}, ${fmtTime(open.signed_off_at)}`], ["Next review", open.next_review_date && fmtDate(open.next_review_date)], ["Returned", open.return_reason]]} />
+      <div className="acts"><button className="btn" onClick={() => { setOpen(null); ctx.go(`kontrol/${open.control_id}`); }}>Open the control</button>{can(ctx.me.role, "assess") && open.state === "CONCLUDED" && <button className="btn primary" disabled={busy} onClick={() => run(() => api(`/compliance/assessments/${open.id}/submit`, { method: "POST" }), "Assessment submitted for sign-off.")}>Submit for sign-off</button>}
+        {manager && open.state === "PENDING_SIGNOFF" && <><button className="btn" disabled={busy} onClick={async () => { const reason = await ask({ title: "Return this assessment?", button: "Return", reason: "What must be improved?" }); if (reason) run(() => api(`/compliance/assessments/${open.id}/signoff`, { body: { outcome: "REJECTED", reason } }), "Assessment returned to the assessor."); }}>Return</button><button className="btn primary" disabled={busy} onClick={async () => { if (await ask({ title: "Sign off this assessment?", body: "A signed-off assessment is locked and counts towards the compliance score.", button: "Sign off" })) run(() => api(`/compliance/assessments/${open.id}/signoff`, { body: { outcome: "APPROVED" } }), "Assessment signed off."); }}>Sign off</button></>}</div></Dialog>}</>;
 }
-export type { Notify };

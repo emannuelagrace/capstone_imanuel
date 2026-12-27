@@ -56,9 +56,12 @@ def test_database_rejects_self_approval_rows(client, db, sql):
     client.post(f"{P}/compliance/findings", headers=o, json={"obligation_id": ob, "title": "t", "description": "d",
                                                              "severity": "LOW", "owner_id": uid(client, o, "owner")})
     client.post(f"{P}/compliance/reports", headers=o, json={"title": "SoD"})
-    n = db.execute(text(f"SELECT count(*) FROM ({sql.replace('UPDATE', 'SELECT 1 FROM', 1).split(' SET ')[0]}) t")).scalar()
+    table, cond = sql.split(" ")[1], sql.partition(" WHERE ")[2] or "true"
+    n = db.execute(text(f"SELECT count(*) FROM {table} WHERE {cond}")).scalar()
     if not n:
         pytest.skip("tidak ada baris untuk diuji")
+    # lewati trigger imutabilitas (yang sudah menolak lebih dulu) supaya CHECK pemisahan tugasnya sendiri yang teruji
+    db.execute(text("SET LOCAL rcip.seeding = 'on'"))
     with pytest.raises(DBAPIError) as e:
         db.execute(text(sql))
     db.rollback()

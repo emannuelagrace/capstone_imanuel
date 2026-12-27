@@ -50,6 +50,19 @@ def number_anomaly(number: str | None, instrument_type: str | None) -> bool:
     return bool(pat) and not re.match(pat, normalise_number(number), re.I)
 
 
+_BARE = re.compile(r"^(?:NOMOR\s+)?\d+\s+TAHUN\s+\d{4}$", re.I)
+
+
+def qualify_number(number: str, instrument_type: str) -> str:
+    """Nomor polos seperti '13 TAHUN 2026' dipakai banyak instansi. Untuk jenis yang penerbitnya beragam, nama instansi
+    wajib ikut di nomor agar dua peraturan berbeda tidak tertukar (mis. 'PERMEN ESDM 13 TAHUN 2026')."""
+    from app.shared.errors import AppError
+    if _BARE.match(number) and (instrument_type or "").upper() in {"PERMEN", "PERDA", "PUTUSAN", "OTHER"}:
+        raise AppError(422, "NUMBER_NEEDS_ISSUER", f"Nomor '{number}' dipakai banyak instansi. Tambahkan nama instansinya, "
+                       "misalnya 'PERMEN ESDM 13 TAHUN 2026'", {"field": "canonical_number"})
+    return number
+
+
 _PREFIX = re.compile(r"^(UU|PP|POJK|SEOJK|PBI|PADG|PADK|PDK)\s+(?=\d)", re.I)
 
 

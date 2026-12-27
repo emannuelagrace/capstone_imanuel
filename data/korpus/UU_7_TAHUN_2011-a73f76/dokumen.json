@@ -1,0 +1,26 @@
+{
+  "canonical_number": "UU 7 TAHUN 2011",
+  "created_at": "2026-12-15T06:31:13.807024+00:00",
+  "deleted_at": null,
+  "enacted_date": "2011-06-28",
+  "format": 2,
+  "gazette_ref": "LN 2011/64",
+  "id": "0813a074-8b5f-4ea1-ab26-2966116ac85b",
+  "instrument_type": "UU",
+  "is_synthetic": false,
+  "issuer": "Presiden Republik Indonesia",
+  "labels": [],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2011-06-28",
+  "source": {
+    "base_url": "https://www.bi.go.id",
+    "category": "BANK_INDONESIA",
+    "issuer_name": "Bank Indonesia",
+    "name": "BANK_INDONESIA",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "MATA UANG",
+  "unverified_source": false,
+  "year": 2011
+}

@@ -17,7 +17,7 @@ flowchart LR
       AD[Administrator Sistem]
     end
     RCIP["RCIP<br/>Regulatory & Compliance Intelligence Platform"]
-    SRC["Sumber regulasi publik<br/>OJK · Bank Indonesia · JDIH<br/>(unggah manual PDF/TXT)"]
+    SRC["Sumber regulasi publik<br/>OJK · Bank Indonesia · JDIH<br/>(unggah PDF/TXT atau satu URL terkurasi)"]
     LLM["Penyedia LLM (opsional)<br/>melalui AI Gateway"]
     Pengguna -->|browser, HTTPS| RCIP
     SRC -->|dokumen diunggah analis| RCIP
@@ -48,7 +48,7 @@ flowchart TB
 |---|---|---|
 | Web app | React 18, TypeScript, Vite | Antarmuka per peran; tidak menyimpan logika otorisasi (hanya cermin) |
 | API | FastAPI, SQLAlchemy 2, Pydantic 2 | Semua aturan bisnis, state machine, RBAC, SoD, audit |
-| Worker | Celery + beat | Pemrosesan outbox (event lama `DOCUMENT_CHANGE_MATERIAL`); siap untuk job terjadwal |
+| Worker | Celery + beat | Outbox tiap 10 detik; aktivasi dokumen tiap jam; jadwal, eskalasi, dan bukti kedaluwarsa tiap hari; URL terkurasi tiap minggu |
 | Database | PostgreSQL 16 | Satu basis data, tiga skema (ADR-02); integritas dan imutabilitas ditegakkan di DB |
 | Penyimpanan | MinIO / filesystem | Berkas bukti & dokumen; checksum SHA-256 dicatat di DB |
 
@@ -57,13 +57,16 @@ flowchart TB
 ```mermaid
 flowchart LR
     subgraph platform["app/platform"]
-      AUTH[auth: JWT + PBKDF2]
+      AUTH[auth: JWT + sesi berotasi + Argon2id]
+      EV[events: sembilan event kontrak · notify: notifikasi]
       GOV[governance: audit + maker-checker]
       CFG[config_service: parameter runtime]
       PR[router: login, users & multi-peran, audit, config, metrics, admin jobs]
     end
     subgraph corpus["app/corpus — Group A"]
-      SEG[segmenter: BAB→Pasal]
+      SEG[segmenter: BAB→Bagian→Pasal · units: ayat/huruf/angka]
+      AMD[amendments: instruksi peraturan perubahan]
+      FET[fetcher: satu URL terkurasi]
       DIFF[diff_engine: deterministik]
       CR[router: dokumen, versi, pasal, pencarian]
       REV[review: W4 relasi · W5 reviu perubahan · W6 taksonomi + aturan taksonomi]
@@ -72,6 +75,7 @@ flowchart LR
     subgraph compliance["app/compliance — Group B"]
       APP[applicability: W7]
       OBL[router: kewajiban W8, risiko/kontrol W9, asesmen W10]
+      CMP[campaigns · evidence_requests · deadlines · ownership · scheduled]
       FND[findings: bukti W11, temuan & remediasi W12]
       RPT[reporting: dasbor, laporan W14, drill-through]
       EXE[executive: postur, gap material, tren]
@@ -134,6 +138,8 @@ Semua FK `ON DELETE RESTRICT`; tidak ada penghapusan berantai. ERD lengkap: [erd
 | Pemisahan tugas | CHECK `ck_obligation_sod`, `ck_applicability_sod`, `ck_assessment_signoff_sod`, `ck_finding_closure_sod`, `ck_report_issue_sod`, `ck_change_confirm_sod` |
 | Kewajiban aktif wajib bertuan | CHECK `ck_active_needs_owner` |
 | Operasional EFFECTIVE dilarang bila desain INEFFECTIVE | CHECK `ck_assessment_design_operating` |
+| Asesmen dan kampanye bersign-off imutabel | trigger `ASSESSMENT_IMMUTABLE`, `CAMPAIGN_IMMUTABLE` |
+| Jenis instrumen dari daftar tertutup | CHECK `ck_document_instrument` |
 | Parameter runtime dalam batas | CHECK `ck_config_bounds` |
 
 ## 7. Keputusan arsitektur (ringkas)

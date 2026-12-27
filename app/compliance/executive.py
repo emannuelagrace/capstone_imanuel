@@ -87,11 +87,11 @@ def posture(db: Session = Depends(get_db), user: AppUser = Depends(EXEC_READ)):
                (f.target_closure_date IS NOT NULL AND f.target_closure_date < current_date) AS overdue,
                d.canonical_number, p.number_label, pv.id::text AS provision_version_id
         FROM compliance.finding f
-        JOIN compliance.obligation o ON o.id = f.obligation_id
-        JOIN corpus.provision_version pv ON pv.id = o.primary_citation_id
-        JOIN corpus.provision p ON p.id = pv.provision_id
-        JOIN corpus.document_version dv ON dv.id = pv.document_version_id
-        JOIN corpus.document d ON d.id = dv.document_id
+        LEFT JOIN compliance.obligation o ON o.id = f.obligation_id
+        LEFT JOIN corpus.provision_version pv ON pv.id = o.primary_citation_id
+        LEFT JOIN corpus.provision p ON p.id = pv.provision_id
+        LEFT JOIN corpus.document_version dv ON dv.id = pv.document_version_id
+        LEFT JOIN corpus.document d ON d.id = dv.document_id
         LEFT JOIN platform.app_user u ON u.id = f.owner_id
         WHERE f.state = ANY(:open) AND f.severity IN ('CRITICAL','HIGH')
         ORDER BY CASE f.severity WHEN 'CRITICAL' THEN 0 ELSE 1 END, f.target_closure_date NULLS LAST, f.created_at
@@ -117,6 +117,7 @@ def posture(db: Session = Depends(get_db), user: AppUser = Depends(EXEC_READ)):
         "material_gaps": material_gaps,
         "deadlines": m["upcoming_deadlines"][:8],
         "overdue_actions": m["overdue_actions"],
+        "occurrences": {"due": m["occurrences_due"], "overdue": m["occurrences_overdue"]},
         "changes": {"pending_review": m["changes_pending_review"], "over_sla": m["changes_over_sla"],
                     "sla_days": m["change_review_sla_days"]},
     })

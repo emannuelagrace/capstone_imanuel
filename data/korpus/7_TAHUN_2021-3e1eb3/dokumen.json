@@ -1,0 +1,24 @@
+{
+  "canonical_number": "7 TAHUN 2021",
+  "created_at": "2026-12-27T05:42:15.380716+00:00",
+  "deleted_at": null,
+  "enacted_date": null,
+  "format": 2,
+  "gazette_ref": null,
+  "id": "f5a8ee06-0975-4ad0-8c96-25ebb9827080",
+  "instrument_type": "REGULASI",
+  "issuer": "JDIH Nasional",
+  "labels": [],
+  "meta_updated_at": "2026-12-27T05:42:15.380716+00:00",
+  "promulgated_date": null,
+  "source": {
+    "base_url": "https://peraturan.go.id",
+    "category": "PERATURAN_JDIH",
+    "issuer_name": "JDIH Nasional",
+    "name": "PERATURAN_JDIH",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "JAMINAN KESEHATAN BAGI MASYARAKAT",
+  "year": 2021
+}

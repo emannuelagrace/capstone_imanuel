@@ -1,198 +1,144 @@
-import { useCallback, useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { Me, Role } from "./types";
-import { BusyIndicator, PasalText, ROLE_LABEL, canSeePageAny, rolesOf, fmtDate, homeRoute } from "./ui";
-import { api, hasToken, setToken } from "./api";
-import { canDo } from "./permissions";
+import { AskHost, BusyIndicator, Dialog, DocBadges, Empty, Facts, Form, Icon, Note, PageHead, PasalText, ROLE_LABEL, Status, Submit, Waiting, canSeePageAny, fmtDate, homeRoute, rolesOf } from "./ui";
 import type { Ctx } from "./ui";
-import { Beranda } from "./pages/Beranda";
-import { Postur } from "./pages/Eksekutif";
-import { KontrolSaya } from "./pages/KontrolSaya";
-import { Regulasi, Perubahan } from "./pages/Regulasi";
-import { Katalog } from "./pages/Katalog";
-import { Peraturan } from "./pages/Peraturan";
-import { Kewajiban } from "./pages/Kewajiban";
-import { Kontrol, Asesmen } from "./pages/Kontrol";
-import { Temuan } from "./pages/Temuan";
-import { Laporan } from "./pages/Laporan";
-import { Audit } from "./pages/Audit";
-import { Copilot } from "./pages/Copilot";
-import { Cari } from "./pages/Cari";
-import { Keberlakuan } from "./pages/Keberlakuan";
-import { Admin } from "./pages/Admin";
-import { Sumber } from "./pages/Sumber";  // halaman registri sumber regulasi
-import { AntrianLegal } from "./pages/AntrianLegal";
-import { Auditor } from "./pages/Auditor";
-import { Autopilot } from "./pages/Autopilot";
+import { api, hasToken, logout as endServerSession, setToken } from "./api";
+import { Notifikasi } from "./Notifikasi";
+import { Privasi } from "./pages/Privasi";
 
+// Each page is loaded when it is first opened, so the first screen appears quickly.
+const Beranda = lazy(() => import("./pages/Beranda").then(m => ({ default: m.Beranda })));
+const Postur = lazy(() => import("./pages/Eksekutif").then(m => ({ default: m.Postur })));
+const KontrolSaya = lazy(() => import("./pages/KontrolSaya").then(m => ({ default: m.KontrolSaya })));
+const Regulasi = lazy(() => import("./pages/Regulasi").then(m => ({ default: m.Regulasi })));
+const Perubahan = lazy(() => import("./pages/Regulasi").then(m => ({ default: m.Perubahan })));
+const Katalog = lazy(() => import("./pages/Katalog").then(m => ({ default: m.Katalog })));
+const Peraturan = lazy(() => import("./pages/Peraturan").then(m => ({ default: m.Peraturan })));
+const Kewajiban = lazy(() => import("./pages/Kewajiban").then(m => ({ default: m.Kewajiban })));
+const Kontrol = lazy(() => import("./pages/Kontrol").then(m => ({ default: m.Kontrol })));
+const Asesmen = lazy(() => import("./pages/Kontrol").then(m => ({ default: m.Asesmen })));
+const Temuan = lazy(() => import("./pages/Temuan").then(m => ({ default: m.Temuan })));
+const Laporan = lazy(() => import("./pages/Laporan").then(m => ({ default: m.Laporan })));
+const Audit = lazy(() => import("./pages/Audit").then(m => ({ default: m.Audit })));
+const Copilot = lazy(() => import("./pages/Copilot").then(m => ({ default: m.Copilot })));
+const Cari = lazy(() => import("./pages/Cari").then(m => ({ default: m.Cari })));
+const Keberlakuan = lazy(() => import("./pages/Keberlakuan").then(m => ({ default: m.Keberlakuan })));
+const Admin = lazy(() => import("./pages/Admin").then(m => ({ default: m.Admin })));
+const Sumber = lazy(() => import("./pages/Sumber").then(m => ({ default: m.Sumber })));
+const AntrianLegal = lazy(() => import("./pages/AntrianLegal").then(m => ({ default: m.AntrianLegal })));
+const Auditor = lazy(() => import("./pages/Auditor").then(m => ({ default: m.Auditor })));
+const Autopilot = lazy(() => import("./pages/Autopilot").then(m => ({ default: m.Autopilot })));
+const Kampanye = lazy(() => import("./pages/Kampanye").then(m => ({ default: m.Kampanye })));
+const PermintaanBukti = lazy(() => import("./pages/PermintaanBukti").then(m => ({ default: m.PermintaanBukti })));
+const Tenggat = lazy(() => import("./pages/Tenggat").then(m => ({ default: m.Tenggat })));
 
-type Item = { route: string; label: string; desc: string; only?: Role[] };
+// Route names stay as they are because the server's notifications link to them.
+type Item = { route: string; label: string; icon: string; only?: Role[] };
 const MENU: { label: string; items: Item[] }[] = [
-  { label: "Beranda", items: [{ route: "beranda", label: "Beranda", desc: "Postur kepatuhan", only: ["EXECUTIVE"] }] },
-  { label: "Autopilot", items: [{ route: "autopilot", label: "Autopilot AI", desc: "Agen AI & antrean tinjauan manusia" }] },
-  { label: "Antrian hukum", items: [{ route: "antrian-hukum", label: "Antrian hukum", desc: "Eskalasi yang menunggu posisi hukum", only: ["LEGAL_REVIEWER"] }] },
-  { label: "Kontrol saya", items: [{ route: "kontrol-saya", label: "Kontrol saya", desc: "Bukti & temuan milik Anda", only: ["BUSINESS_CONTROL_OWNER"] }] },
-  { label: "Pusat Regulasi", items: [    
-    { route: "regulasi", label: "Korpus & pasal", desc: "Dokumen, versi imutabel, dan teks pasal" },
-    { route: "katalog", label: "Katalog peraturan", desc: "Telusuri seluruh peraturan" },
-    { route: "sumber", label: "Sumber regulasi", desc: "Registri sumber & persetujuan penggunaan" },
-    { route: "perubahan", label: "Perubahan regulasi", desc: "Bandingkan versi, deteksi perubahan material" }] },
-  { label: "Tanya regulasi", items: [{ route: "copilot", label: "Tanya regulasi", desc: "Jawaban bersitasi + antrean tinjauan" }] },
-  { label: "Kepatuhan", items: [
-    { route: "keberlakuan", label: "Keberlakuan", desc: "Apakah peraturan mengikat organisasi" },
-    { route: "kewajiban", label: "Kewajiban", desc: "Draf AI, validasi, dan persetujuan" },
-    { route: "kontrol", label: "Risiko & kontrol", desc: "Pemetaan, pemilik, bukti kontrol" },
-    { route: "asesmen", label: "Asesmen & sign-off", desc: "Efektivitas desain dan operasional" }] },
-  { label: "Temuan & Remediasi", items: [{ route: "temuan", label: "Register temuan", desc: "Tindakan, bukti penutupan, validasi" }] },
-  { label: "Laporan & Audit", items: [
-    { route: "laporan", label: "Laporan kepatuhan", desc: "Draf, persetujuan, dan penerbitan" },
-    { route: "auditor", label: "Ruang auditor", desc: "Ketertelusuran, bukti, kelengkapan jejak audit", only: ["INTERNAL_AUDITOR"] },
-    { route: "audit", label: "Jejak audit", desc: "Siapa melakukan apa, kapan" },
-    { route: "admin", label: "Administrasi", desc: "Parameter runtime, pengguna, metrik" }] },
+  { label: "", items: [{ route: "beranda", label: "Home", icon: "home" }, { route: "antrian-hukum", label: "Legal queue", icon: "scale", only: ["LEGAL_REVIEWER"] }, { route: "kontrol-saya", label: "My controls", icon: "shield", only: ["BUSINESS_CONTROL_OWNER"] },
+    { route: "auditor", label: "Auditor workspace", icon: "eye", only: ["INTERNAL_AUDITOR"] }, { route: "autopilot", label: "AI assistance", icon: "spark" }] },
+  { label: "Regulations", items: [{ route: "katalog", label: "Regulation library", icon: "book" }, { route: "regulasi", label: "Corpus management", icon: "file" }, { route: "sumber", label: "Source registry", icon: "globe" }, { route: "perubahan", label: "Regulatory changes", icon: "swap" }, { route: "copilot", label: "Regulatory copilot", icon: "chat" }] },
+  { label: "Compliance", items: [{ route: "keberlakuan", label: "Applicability", icon: "scale" }, { route: "kewajiban", label: "Obligations", icon: "clip" }, { route: "kontrol", label: "Risks and controls", icon: "shield" }, { route: "tenggat", label: "Deadlines and owners", icon: "clock" },
+    { route: "permintaan-bukti", label: "Evidence", icon: "file" }, { route: "asesmen", label: "Assessments", icon: "check" }, { route: "kampanye", label: "Assessment campaigns", icon: "log" }] },
+  { label: "Follow-up and reporting", items: [{ route: "temuan", label: "Findings", icon: "flag" }, { route: "laporan", label: "Compliance reports", icon: "chart" }, { route: "audit", label: "Audit trail", icon: "log" }, { route: "admin", label: "Administration", icon: "gear" }] },
 ];
-const SEARCH_KINDS = ["Semua", "Peraturan", "Kewajiban", "Temuan"];
+const BRAND_LOGO = `${import.meta.env.BASE_URL}brand/vteki-logo.png`;
+type Toast = { id: number; kind: "ok" | "error"; text: string; undo?: () => void };
 
 function useRoute(): [string, (r: string) => void] {
-  const read = () => window.location.hash.replace(/^#\/?/, "") || "beranda";
+  const read = () => window.location.hash.replace(/^#\/?/, "");
   const [r, setR] = useState(read());
   useEffect(() => { const f = () => setR(read()); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
-  return [r, (to: string) => { window.location.hash = "/" + to; window.scrollTo(0, 0); }];
+  return [r, useCallback((to: string) => { window.location.hash = "/" + to; }, [])];
+}
+class PageGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? <div className="panel"><Empty title="This page could not be shown"><p>Your data is safe. Reload the page to try again.</p><button className="btn primary" style={{ marginTop: 12 }} onClick={() => window.location.reload()}>Reload</button></Empty></div> : this.props.children; }
 }
 
 export default function App() {
   const [me, setMe] = useState<Me | null>(JSON.parse(sessionStorage.getItem("rcip_me") || "null"));
   const [route, go] = useRoute();
-  const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string; at: number } | null>(null);
-  const [cite, setCite] = useState<any>(null);
-  const [open, setOpen] = useState<string | null>(null);
-  const [q, setQ] = useState(""), [kind, setKind] = useState("Semua");
-  const notify = useCallback((kind: "ok" | "error", text: string) => { setMsg({ kind, text, at: Date.now() }); if (kind === "ok") setTimeout(() => setMsg(m => (m?.text === text ? null : m)), 4000); }, []);
+  const [toasts, setToasts] = useState<Toast[]>([]), [cite, setCite] = useState<any>(null), [q, setQ] = useState(""), [menu, setMenu] = useState(false);
+  const [waiting, setWaiting] = useState<Record<string, number>>({});
+  const main = useRef<HTMLElement>(null), first = useRef(true);
+  const drop = (id: number) => setToasts(t => t.filter(x => x.id !== id));
+  const notify = useCallback((kind: "ok" | "error", text: string, undo?: () => void) => {
+    const id = Date.now() + Math.random();
+    setToasts(t => [...t.filter(x => x.text !== text).slice(-2), { id, kind, text, undo }]);
+    if (kind === "ok") setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 8000);
+  }, []);
   const openCite = useCallback((pv: string) => { api("/citations/resolve", { body: { provision_version_ids: [pv] } }).then(r => setCite(r.resolved[0])).catch(e => notify("error", e.message)); }, [notify]);
-  useEffect(() => { const close = () => setOpen(null); document.addEventListener("click", close); return () => document.removeEventListener("click", close); }, []);
-  // pesan lama dibersihkan saat pindah halaman; pesan dari aksi yang baru saja memicu navigasi tetap tampil
-  useEffect(() => setMsg(m => (m && Date.now() - m.at < 1500 ? m : null)), [route]);
+  useEffect(() => { const end = () => { setMe(null); notify("error", "Your session has ended. Please sign in again."); }; window.addEventListener("rcip:session-ended", end); return () => window.removeEventListener("rcip:session-ended", end); }, [notify]);
+  // on a new page: close the menu, start at the top, and move the reading position to the content
+  useEffect(() => { setMenu(false); setToasts(t => t.filter(x => x.kind === "ok")); if (first.current) { first.current = false; return; } window.scrollTo(0, 0); main.current?.focus({ preventScroll: true }); }, [route]);
+  // counts of work that waits for this user's roles, shown beside the menu items
+  useEffect(() => {
+    if (!me || !hasToken()) return;
+    api<any[]>("/agent/inbox").then(gs => { const n: Record<string, number> = {}; gs.filter(g => rolesOf(me).includes(g.role)).forEach(g => { const r = g.key === "review_evidence" ? "permintaan-bukti" : g.key === "confirm_label" ? "regulasi" : g.route; n[r] = (n[r] || 0) + g.count; }); setWaiting(n); }).catch(() => undefined);
+  }, [me, route]);
 
-  // Peninjau Hukum langsung diarahkan ke halaman kerjanya (Antrian hukum)
-  if (!me || !hasToken()) return <Login onDone={m => { setMe(m); if (m.role === "LEGAL_REVIEWER") go("antrian-hukum"); }} />;  const ctx: Ctx = { me, notify, go, openCite };
-  const [page, param] = route.split("/");
-  const logout = () => { setToken(""); sessionStorage.removeItem("rcip_me"); setMe(null); };
-  const search = (e: FormEvent) => { e.preventDefault(); if (q.trim()) go(`cari/${encodeURIComponent(kind)}/${encodeURIComponent(q.trim())}`); };
+  const shared = <><AskHost /><div className="toasts" aria-live="polite">{toasts.map(t => <div key={t.id} className={`toast ${t.kind}`} role={t.kind === "error" ? "alert" : "status"}><p>{t.text}</p>
+    {t.undo && <button className="link" onClick={() => { drop(t.id); t.undo!(); }}>Undo</button>}<button className="icon-btn" aria-label="Dismiss message" onClick={() => drop(t.id)}><Icon n="x" /></button></div>)}<BusyIndicator /></div></>;
+  if (!me || !hasToken()) return <>{route === "privasi" ? <main><Privasi /></main> : <Login onDone={m => { setMe(m); setToasts([]); }} />}{shared}</>;
 
-  return <>
-    {/* bagian kepala menempel saat digulir (styles.css .sitehead): keterangan peran selalu terlihat */}
-    <div className="sitehead">
-    <div className="utility"><div className="wrap">
-      <span>PT Bank Sinar Nusantara <span className="muted">(profil sintetis)</span></span>
-      <span className="hide-sm">{fmtDate(new Date().toISOString())}</span>
-      <span className="spacer" />
-      <span>Masuk sebagai <b>{me.username}</b> — {rolesOf(me).map(r => ROLE_LABEL[r]).join(" + ")}</span>
-      <button onClick={logout}>Keluar</button>
+  const ctx: Ctx = { me, notify, go, openCite };
+  const roles = rolesOf(me), [page = "", param] = (route || homeRoute(me.role)).split("/");
+  const allowed = page === "privasi" || canSeePageAny(roles, page);
+  const PAGES: Record<string, () => ReactNode> = {
+    beranda: () => me.role === "EXECUTIVE" ? <Postur ctx={ctx} /> : <Beranda ctx={ctx} />, "kontrol-saya": () => <KontrolSaya ctx={ctx} />, regulasi: () => <Regulasi ctx={ctx} selected={param} />, perubahan: () => <Perubahan ctx={ctx} initial={param} />, katalog: () => <Katalog ctx={ctx} />,
+    peraturan: () => <Peraturan ctx={ctx} id={param} />, "antrian-hukum": () => <AntrianLegal ctx={ctx} />, sumber: () => <Sumber ctx={ctx} />, keberlakuan: () => <Keberlakuan ctx={ctx} selected={param} />, admin: () => <Admin ctx={ctx} />, kewajiban: () => <Kewajiban ctx={ctx} selected={param} />,
+    kontrol: () => <Kontrol ctx={ctx} selected={param} />, asesmen: () => <Asesmen ctx={ctx} />, tenggat: () => <Tenggat ctx={ctx} />, "permintaan-bukti": () => <PermintaanBukti ctx={ctx} />, kampanye: () => <Kampanye ctx={ctx} selected={param} />, temuan: () => <Temuan ctx={ctx} selected={param} />,
+    laporan: () => <Laporan ctx={ctx} selected={param} />, autopilot: () => <Autopilot ctx={ctx} />, audit: () => <Audit ctx={ctx} />, auditor: () => <Auditor ctx={ctx} />, copilot: () => <Copilot ctx={ctx} />, privasi: () => <Privasi />,
+    cari: () => <Cari ctx={ctx} q={decodeURIComponent(route.split("/").slice(2).join("/"))} />,
+  };
+  const here = page === "peraturan" ? "katalog" : page;
+  return <><div className="shell">
+    <a className="skip" href="#content" onClick={e => { e.preventDefault(); main.current?.focus(); }}>Skip to content</a>
+    <aside className="side"><div className="side-in" data-open={menu}>
+      <a className="brand" href="#/" aria-label="RCIP home"><img src={BRAND_LOGO} alt="V-TEKI" width="90" height="52" />RCIP</a>
+      <button className="menu-btn" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon n={menu ? "x" : "menu"} />Menu</button>
+      <nav aria-label="Main menu">{MENU.map(g => ({ ...g, items: g.items.filter(i => canSeePageAny(roles, i.route) && (!i.only || roles.some(r => i.only!.includes(r)))) })).filter(g => g.items.length).map(g => <div key={g.label}>
+        {g.label && <h2>{g.label}</h2>}{g.items.map(i => <a key={i.route} href={`#/${i.route}`} aria-current={i.route === here ? "page" : undefined}><Icon n={i.icon} /><span>{i.label}</span>{!!waiting[i.route] && <i aria-label={`${waiting[i.route]} waiting for you`}>{waiting[i.route]}</i>}</a>)}</div>)}</nav>
+    </div></aside>
+    <div className="stage">
+      <header className="top">
+        <form className="find" role="search" onSubmit={e => { e.preventDefault(); if (q.trim()) go(`cari/all/${encodeURIComponent(q.trim())}`); }}><Icon n="search" /><input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search provisions, obligations, or findings" aria-label="Search the whole application" /></form>
+        <div className="top-end"><Notifikasi go={go} /><div className="who"><b>{roles.map(r => ROLE_LABEL[r]).join(", ")}</b><span className="small muted">{me.username}</span></div><button className="link" onClick={() => { endServerSession().finally(() => { setMe(null); go(""); }); }}>Sign out</button></div>
+      </header>
+      <main id="content" tabIndex={-1} ref={main}><PageGuard key={page}><Suspense fallback={<div className="panel flush"><Waiting what="page" /></div>}>
+        {!allowed || !PAGES[page] ? <><PageHead title="Page not available" /><div className="panel"><Empty title={PAGES[page] ? "Your role does not have access to this page" : "This page does not exist"}><p>Choose another page from the menu.</p></Empty></div></> : <div className="stack" key={`${page}/${param || ""}`}>{PAGES[page]()}</div>}
+      </Suspense></PageGuard></main>
+      <footer className="foot"><span>RCIP, Capstone V-TEKI × UKDW</span><span>PT Bank Sinar Nusantara (synthetic data)</span><a href="#/privasi">Privacy and data</a></footer>
     </div></div>
-    <div className="mainbar"><div className="wrap">
-      <button className="wordmark" onClick={() => go(homeRoute(me.role))} aria-label="Beranda RCIP"><img className="brand-logo" src={BRAND_LOGO} alt="V-TEKI IT & Business Consulting" /><i className="divider" aria-hidden="true" /><strong>RCIP</strong><span>Regulatory & Compliance Intelligence</span></button>
-      <nav className="menu" aria-label="Menu utama">
-        {MENU.map(g => ({ ...g, items: g.items.filter(i => canSeePageAny(rolesOf(me), i.route) && (!i.only || rolesOf(me).some(r => i.only!.includes(r)))) })).filter(g => g.items.length > 0).map(g => {
-                    const active = g.items.some(i => i.route === (page === "peraturan" ? "katalog" : page));  // halaman detail ikut menandai Katalog
-          if (g.items.length === 1) return <div className="menu-group" key={g.label}><button className={active ? "active" : ""} onClick={() => go(g.items[0].route)}>{g.label}</button></div>;
-          return <div key={g.label} className={`menu-group ${open === g.label ? "open" : ""}`} onClick={e => e.stopPropagation()}>
-            <button className={active ? "active" : ""} aria-expanded={open === g.label} onClick={() => setOpen(open === g.label ? null : g.label)}>{g.label} ▾</button>
-            <div className="dropdown" role="menu">{g.items.map(i => <button key={i.route} role="menuitem" onClick={() => { setOpen(null); go(i.route); }}><b>{i.label}</b><small>{i.desc}</small></button>)}</div>
-          </div>;
-        })}
-      </nav>
-    </div></div>
-    </div>
-    <div className="searchband"><div className="wrap">
-      <form className="searchrow" onSubmit={search} role="search">
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Cari pasal, kewajiban, atau temuan — mis. laporan insiden TI" aria-label="Kata kunci pencarian" />
-        <button type="submit">Cari</button>
-      </form>
-      <div className="chips">{SEARCH_KINDS.filter(k => k === "Kewajiban" ? rolesOf(me).some(r => canDo(r, "obligation", "R")) : k === "Temuan" ? rolesOf(me).some(r => canDo(r, "finding", "R")) : true).map(k => <button key={k} type="button" className={`chip-filter ${k === kind ? "on" : ""}`} onClick={() => setKind(k)}>{k}</button>)}</div>
-    </div></div>
-    <main className="wrap">
-      {msg && <div className={`notice ${msg.kind}`} role="status"><span>{msg.text}</span><button onClick={() => setMsg(null)}>Tutup</button></div>}
-            {canSeePageAny(rolesOf(me), page) && page === "katalog" && <Katalog ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "peraturan" && <Peraturan ctx={ctx} id={param} />}
-      {!canSeePageAny(rolesOf(me), page) && (queueMicrotask(() => go(homeRoute(me.role))), null)}
-      {canSeePageAny(rolesOf(me), page) && page === "beranda" && (me.role === "EXECUTIVE" ? <Postur ctx={ctx} /> : <Beranda ctx={ctx} />)}
-{canSeePageAny(rolesOf(me), page) && page === "kontrol-saya" && <KontrolSaya ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "regulasi" && <Regulasi ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "perubahan" && <Perubahan ctx={ctx} initial={param} />}
-      {canSeePageAny(rolesOf(me), page) && page === "antrian-hukum" && <AntrianLegal ctx={ctx} />}      {canSeePageAny(rolesOf(me), page) && page === "sumber" && <Sumber ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "keberlakuan" && <Keberlakuan ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "admin" && <Admin ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "kewajiban" && <Kewajiban ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "kontrol" && <Kontrol ctx={ctx} selected={param} />}
-      {canSeePageAny(rolesOf(me), page) && page === "asesmen" && <Asesmen ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "temuan" && <Temuan ctx={ctx} selected={param} />}
-      {canSeePageAny(rolesOf(me), page) && page === "laporan" && <Laporan ctx={ctx} selected={param} />}
-      {canSeePageAny(rolesOf(me), page) && page === "autopilot" && <Autopilot ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "audit" && <Audit ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "auditor" && <Auditor ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "copilot" && <Copilot ctx={ctx} />}
-      {canSeePageAny(rolesOf(me), page) && page === "cari" && <Cari ctx={ctx} kind={decodeURIComponent(param || "Semua")} q={decodeURIComponent(route.split("/").slice(2).join("/"))} />}
-    </main>
-    {/* Footer ringkas: nama aplikasi + program, rata tengah (lihat footer.site di styles.css) */}
-    <BusyIndicator />
-    <footer className="site"><div className="wrap">
-            <img className="brand-logo" src={BRAND_LOGO} alt="V-TEKI IT & Business Consulting" />
-      <b>RCIP</b><p>Capstone V-TEKI × UKDW · Intelligence for the Real World</p>
-    </div></footer>
-    {cite && <div className="modal" onClick={() => setCite(null)}><div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Teks pasal">
-      <div className="crumbs">{cite.document.issuer} · {cite.document.title_id}</div>
-      <h2>{cite.document.canonical_number} — {cite.number_label}</h2>
-      <p className="muted small">Versi {cite.document_version.version_number} ({cite.document_version.state}), berlaku {fmtDate(cite.document_version.effective_date)} · jalur {cite.hierarchical_path}</p>
-      <PasalText text={cite.text} />{/* teks pasal per ayat/huruf */}
-      <button className="btn primary" onClick={() => setCite(null)} autoFocus>Tutup</button>
-    </div></div>}
-  </>;
+    {cite && <Dialog wide title={`${cite.document.canonical_number}, ${cite.number_label}`} onClose={() => setCite(null)}>
+      <p className="muted">{cite.document.title_id}</p><PasalText text={cite.text} />
+      <Facts rows={[["Issuer", cite.document.issuer], ["Instrument type", cite.document.instrument_type], ["Version", `${cite.document_version.version_number}, in effect from ${fmtDate(cite.document_version.effective_date)}`], ["Document status", <Status s={cite.document.status} />], ["Location", cite.hierarchical_path]]} />
+      <DocBadges d={cite.document} />{cite.document.status !== "IN_FORCE" && <Note tone="warn">Check the document status before relying on this provision.</Note>}
+      <div className="acts">{canSeePageAny(roles, "peraturan") && cite.document.id && <button className="btn" onClick={() => { setCite(null); go(`peraturan/${cite.document.id}`); }}>Open the regulation</button>}<button className="btn primary" onClick={() => setCite(null)}>Close</button></div></Dialog>}
+    {shared}</>;
 }
 
-// Logo resmi V-TEKI (dari sampul V-TEKI Company Profile 2026, latar transparan) — web/public/brand/vteki-logo.png
-const BRAND_LOGO = `${import.meta.env.BASE_URL}brand/vteki-logo.png`;
-
-const PERSONAS: [string, string][] = [["officer", "Pejabat Kepatuhan"], ["manager", "Manajer Kepatuhan"], ["owner", "Pemilik Kontrol"],
-  ["analyst", "Analis Regulasi"], ["auditor", "Auditor Internal"], ["legal", "Peninjau Hukum"], ["executive", "Eksekutif"], ["admin", "Administrator"]];
-
+const PERSONAS: [string, string][] = [["officer", "Compliance Officer"], ["manager", "Compliance Manager"], ["owner", "Control Owner"], ["analyst", "Regulatory Analyst"], ["auditor", "Internal Auditor"], ["legal", "Legal Reviewer"], ["executive", "Executive"], ["admin", "System Administrator"]];
 function Login({ onDone }: { onDone: (m: Me) => void }) {
-  const [u, setU] = useState(""), [p, setP] = useState(""), [err, setErr] = useState("");
-  const [showPw, setShowPw] = useState(false);  // ikon mata: tampilkan/sembunyikan password
-  const [loggingIn, setLoggingIn] = useState(false);  // tombol Masuk menampilkan "Memproses…" selama menunggu server
-  const go = async (e: FormEvent) => {
-    e.preventDefault();
-    setLoggingIn(true); setErr("");
-    try { const r = await api("/auth/login", { body: { username: u, password: p } }); setToken(r.access_token); const m = { username: r.username, role: r.role, roles: r.roles, user_id: r.user_id }; sessionStorage.setItem("rcip_me", JSON.stringify(m)); onDone(m); } catch (e: any) { setErr(e.message); }
-    finally { setLoggingIn(false); }
+  const [u, setU] = useState(""), [p, setP] = useState(""), [err, setErr] = useState(""), [show, setShow] = useState(false), [busy, setBusy] = useState(false);
+  useEffect(() => { document.title = "Sign in · RCIP"; }, []);
+  const signIn = async () => {
+    setBusy(true); setErr("");
+    try { const r = await api("/auth/login", { body: { username: u.trim(), password: p } }); setToken(r.access_token, r.refresh_token); const m = { username: r.username, role: r.role, roles: r.roles, user_id: r.user_id }; sessionStorage.setItem("rcip_me", JSON.stringify(m)); onDone(m); }
+    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
-  return <div className="login-shell">
-    <section className="login-art">
-      <div className="login-brand"><img className="brand-logo" src={BRAND_LOGO} alt="V-TEKI IT & Business Consulting" /><div><strong>RCIP</strong><span>Regulatory & Compliance Intelligence</span></div></div>
-      <div>
-        <h1>Dari pasal regulasi sampai bukti pelaksanaannya.</h1>
-        <div className="verbatim">“Bank wajib menyampaikan laporan insiden TI kepada Otoritas Jasa Keuangan paling lambat 12 (dua belas) jam setelah insiden TI diketahui.”</div>
-        <p style={{ maxWidth: "52ch" }}>Setiap kewajiban di platform ini dapat ditelusuri ke pasal dan versi peraturan yang melahirkannya, lalu ke kontrol, asesmen, bukti, temuan, dan laporan.</p>
-      </div>
-      <small>Korpus demo sintetis · bukan teks resmi</small>
-    </section>
-    <section className="login-form">
-      <form onSubmit={go} className="form">
-        <h2>Masuk</h2>
-        <p className="muted small" style={{ margin: 0 }}>Masuk dengan akun Anda. Setiap peran memiliki menu dan aksi yang berbeda.</p>
-        {err && <div className="notice error">{err}</div>}
-        <label className="field">Username<input value={u} onChange={e => setU(e.target.value)} autoComplete="username" /></label>
-                <label className="field">Password<span className="pw-wrap">
-          <input type={showPw ? "text" : "password"} value={p} onChange={e => setP(e.target.value)} autoComplete="current-password" />
-          <button type="button" className="pw-eye" onClick={() => setShowPw(s => !s)}
-            aria-label={showPw ? "Sembunyikan password" : "Tampilkan password"} title={showPw ? "Sembunyikan password" : "Tampilkan password"}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" />
-              {showPw && <line x1="3" y1="3" x2="21" y2="21" />}
-            </svg>
-          </button>
-        </span></label>
-        <button className="btn primary" type="submit" disabled={loggingIn}>{loggingIn ? <><span className="spinner" aria-hidden="true" /> Memproses…</> : "Masuk"}</button>
-        <div className="persona">{PERSONAS.map(([n, l]) => <div key={n}><b>{n}</b>{l}</div>)}</div>
-      </form>
-    </section>
-  </div>;
+  return <main className="login" style={{ maxWidth: "none", padding: 0, gap: 0, flexDirection: "row" }}>
+    <section className="login-art"><div className="brand"><img src={BRAND_LOGO} alt="V-TEKI IT & Business Consulting" width="146" height="84" /><div>RCIP<div style={{ fontSize: 16, fontWeight: 400 }}>Regulatory &amp; Compliance Intelligence Platform</div></div></div>
+      <div className="stack"><h1>From the provision to the proof.</h1><dl>{[["Provision", "The Indonesian text, exactly as published"], ["Obligation", "What the organisation must or must not do"], ["Control", "How the organisation makes sure it is done"], ["Evidence", "Proof that the control was carried out"]].map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl></div>
+      <p className="small">Synthetic data for demonstration, not official legal text. <a href="#/privasi">Privacy and data</a></p></section>
+    <section className="login-form"><div className="stack"><div><h2 style={{ fontSize: 28 }}>Sign in</h2><p className="muted">Menus and tasks follow the role of your account.</p></div>
+      {err && <Note tone="error">{err}</Note>}
+      <Form onSubmit={signIn}>
+        <label className="field">Username<input required value={u} onChange={e => setU(e.target.value)} autoComplete="username" autoCapitalize="none" data-msg="Enter your username." /></label>
+        <div className="field"><label htmlFor="pw">Password</label><span className="pw"><input id="pw" required type={show ? "text" : "password"} value={p} onChange={e => setP(e.target.value)} autoComplete="current-password" data-msg="Enter your password." /><button type="button" className="icon-btn" aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow(!show)}><Icon n={show ? "eyeoff" : "eye"} /></button></span></div>
+        <Submit busy={busy}>{busy ? "Signing in…" : "Sign in"}</Submit></Form>
+      <details><summary>Demonstration accounts</summary><dl className="facts">{PERSONAS.map(([n, l]) => <div key={n} style={{ display: "contents" }}><dt>{n}</dt><dd>{l}</dd></div>)}</dl></details></div></section></main>;
 }

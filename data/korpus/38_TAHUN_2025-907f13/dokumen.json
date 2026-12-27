@@ -1,0 +1,24 @@
+{
+  "canonical_number": "38 TAHUN 2025",
+  "created_at": "2026-12-27T05:47:54.451519+00:00",
+  "deleted_at": null,
+  "enacted_date": null,
+  "format": 2,
+  "gazette_ref": null,
+  "id": "70ea1d04-8ea2-421c-b551-3af938cff933",
+  "instrument_type": "REGULASI",
+  "issuer": "JDIH Nasional",
+  "labels": [],
+  "meta_updated_at": "2026-12-27T05:47:54.451519+00:00",
+  "promulgated_date": null,
+  "source": {
+    "base_url": "https://peraturan.go.id",
+    "category": "PERATURAN_JDIH",
+    "issuer_name": "JDIH Nasional",
+    "name": "PERATURAN_JDIH",
+    "permitted_use_statement": "Dokumen regulasi publik; dipakai untuk keperluan akademik capstone dengan sitasi sumber resmi.",
+    "status": "ACTIVE"
+  },
+  "title_id": "PROGRAM PENYUSUNAN PERATURAN PRESIDEN TAHUN 2026",
+  "year": 2025
+}

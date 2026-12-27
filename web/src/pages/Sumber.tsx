@@ -2,102 +2,29 @@ import { useState } from "react";
 import { api } from "../api";
 import type { Source } from "../types";
 import type { Ctx } from "../ui";
-import { Empty, Flow, PageHead, Status, can, fmtDate, useAction, useLoad } from "../ui";
+import { Dialog, Facts, Flow, Form, PageHead, Panel, ReasonBox, Select, Status, Submit, Table, Text, Waiting, ask, can, fmtDate, fmtTime, useAction, useLoad } from "../ui";
 
-// Kategori sumber (sama dengan SourceCategory di backend)
-const CATEGORIES: [string, string][] = [["OJK", "Otoritas Jasa Keuangan"], ["BANK_INDONESIA", "Bank Indonesia"], ["PERATURAN_JDIH", "JDIH / peraturan.go.id"]];
-// Alur status utama yang ditampilkan sebagai langkah
-const STEPS: [string, string][] = [["DRAFT", "Draf"], ["PENDING_USE_REVIEW", "Reviu penggunaan"], ["ACTIVE", "Aktif"]];
-// Isi awal formulir "Daftarkan sumber"
-const blank = { name: "", category: "OJK", issuer_name: "", base_url: "", allow: "", permitted_use_statement: "", citation_requirement_text: "" };
+const CATEGORIES: [string, string][] = [["OJK", "Otoritas Jasa Keuangan (OJK)"], ["BANK_INDONESIA", "Bank Indonesia"], ["PERATURAN_JDIH", "JDIH / peraturan.go.id"]], STEPS: [string, string][] = [["DRAFT", "Draft"], ["PENDING_USE_REVIEW", "Permitted-use review"], ["ACTIVE", "Active"]];
+const NAMES: Record<string, string> = { BANK_INDONESIA: "Bank Indonesia", PERATURAN_JDIH: "JDIH", OJK: "OJK" };
 
-/** FR-RKM-001 — Registri sumber regulasi.
- *  Analis Regulasi dan Administrator Sistem dapat mendaftarkan sumber sesuai matriks RBAC.
- *  Keputusan permitted-use hanya dilakukan Manajer Kepatuhan; Administrator mengelola status operasional sumber. */
+/** Registered sources (FRD FR-RKM-001). Analysts and administrators register; the Compliance Manager decides on permitted use. */
 export function Sumber({ ctx }: { ctx: Ctx }) {
-  const [rows, reload] = useLoad<Source[]>(() => api("/corpus/sources"), [], ctx.notify);
-  const [f, setF] = useState(blank);
-  // alasan per sumber (dipakai untuk tolak / tangguhkan / aktifkan kembali / pensiunkan)
-  const [why, setWhy] = useState<Record<string, string>>({});
-  const { run, busy } = useAction(ctx.notify, reload);
-  // Admin dan Analis dapat mendaftarkan sumber; persetujuan permitted-use khusus Manajer Kepatuhan.
-  // Administrator mengelola status operasional sumber (suspend/activate/retire).
-  const maker = can(ctx.me.role, "source_write");
-  const checker = can(ctx.me.role, "source_approve");
-  const steward = ctx.me.role === "SYSTEM_ADMINISTRATOR";
-  // sumber yang menunggu keputusan diletakkan paling atas agar Manajer langsung melihatnya
-  const sorted = [...(rows || [])].sort((a, b) => Number(b.status === "PENDING_USE_REVIEW") - Number(a.status === "PENDING_USE_REVIEW"));
-
-  // Daftarkan sumber baru dan langsung ajukan ke Manajer (submit: true)
-  const create = () => run(async () => {
-    await api("/corpus/sources", { body: { name: f.name, category: f.category, issuer_name: f.issuer_name, base_url: f.base_url,
-      url_allow_list: f.allow.split("\n").map(x => x.trim()).filter(Boolean), permitted_use_statement: f.permitted_use_statement || null,
-      citation_requirement_text: f.citation_requirement_text || null, submit: true } });
-    setF(blank);
-  }, "Sumber didaftarkan dan diajukan untuk reviu penggunaan oleh Manajer Kepatuhan.");
-
-  // Ubah status (SUSPENDED / ACTIVE / RETIRED) dengan alasan wajib
-  const setStatus = (s: Source, status: string, ok: string) =>
-    run(() => api(`/corpus/sources/${s.id}/status`, { body: { status, reason: why[s.id] } }), ok).then(done => done && setWhy({ ...why, [s.id]: "" }));
-
-  return <>
-    <PageHead crumbs="Pusat Regulasi" title="Sumber regulasi"
-      intro="Setiap dokumen korpus berasal dari sumber terdaftar. Administrator Sistem mengelola registri dan status operasional sumber; keputusan permitted-use dilakukan Manajer Kepatuhan." />
-    <div className="cols">
-      <div>
-        <section className="panel">
-          <h2>Daftar sumber</h2>
-          {sorted.length ? <ul className="list">{sorted.map(s => <li key={s.id}>
-            <div className="between"><div><div className="title">{s.name}</div>
-              <div className="sub">{s.issuer_name} · {s.category} · {s.documents} dokumen · <a href={s.base_url} target="_blank" rel="noreferrer">{s.base_url}</a></div></div>
-              <Status s={s.status} /></div>
-            {/* langkah alur hanya relevan sebelum sumber ditangguhkan/pensiun */}
-            {s.status !== "SUSPENDED" && s.status !== "RETIRED" && <div style={{ marginTop: 8 }}><Flow steps={STEPS} now={s.status} /></div>}
-            <dl className="kv small" style={{ marginTop: 8 }}>
-              <dt>Awalan URL yang diizinkan</dt><dd>{s.url_allow_list.length ? s.url_allow_list.join(", ") : "—"}</dd>
-              <dt>Penggunaan diizinkan</dt><dd>{s.permitted_use_statement || <span style={{ color: "var(--red)" }}>belum diisi — sumber tidak dapat disetujui</span>}</dd>
-              {s.citation_requirement_text && <><dt>Kewajiban sitasi</dt><dd>{s.citation_requirement_text}</dd></>}
-              <dt>Pengaju / penyetuju</dt><dd>{s.submitted_by || s.created_by || "data awal"} / {s.approved_by || "—"}{s.approved_at ? ` (${fmtDate(s.approved_at)})` : ""}</dd>
-              {s.return_reason && <><dt>Dikembalikan</dt><dd style={{ color: "var(--red)" }}>{s.return_reason}</dd></>}
-            </dl>
-
-            {/* Analis: sumber yang dikembalikan (DRAFT) dapat diajukan ulang */}
-            {maker && s.status === "DRAFT" && <button className="btn sm" disabled={busy} onClick={() => run(() => api(`/corpus/sources/${s.id}/submit`, { method: "POST" }), "Diajukan ulang untuk reviu.")}>Ajukan ulang</button>}
-
-            {/* Hanya Manajer Kepatuhan yang boleh menyetujui/menolak permitted-use. */}
-            {checker && s.status === "PENDING_USE_REVIEW" && <div className="decision"><h4>Reviu penggunaan sumber</h4>
-              <p className="small" style={{ marginTop: 0 }}>Periksa situs, penerbit, dan pernyataan penggunaan. Sumber tanpa pernyataan penggunaan tidak dapat diaktifkan.</p>
-              <div className="row"><input className="grow" value={why[s.id] || ""} onChange={e => setWhy({ ...why, [s.id]: e.target.value })} placeholder="Alasan (wajib bila ditolak)" />
-                <button className="btn primary" disabled={busy} onClick={() => run(() => api(`/corpus/sources/${s.id}/decision`, { body: { outcome: "APPROVED" } }), "Sumber disetujui dan kini Aktif.")}>Setujui</button>
-                <button className="btn danger" disabled={busy || !why[s.id]?.trim()} onClick={() => run(() => api(`/corpus/sources/${s.id}/decision`, { body: { outcome: "REJECTED", reason: why[s.id] } }), "Sumber dikembalikan ke analis.")}>Tolak</button></div></div>}
-
-            {/* Administrator Sistem: tangguhkan, aktifkan kembali, atau pensiunkan (alasan wajib). */}
-            {steward && (s.status === "ACTIVE" || s.status === "SUSPENDED") && <div className="row" style={{ marginTop: 8 }}>
-              <input className="grow" value={why[s.id] || ""} onChange={e => setWhy({ ...why, [s.id]: e.target.value })} placeholder="Alasan perubahan status" />
-              {s.status === "ACTIVE"
-                ? <button className="btn sm" disabled={busy || !why[s.id]?.trim()} onClick={() => setStatus(s, "SUSPENDED", "Sumber ditangguhkan; unggahan baru dari sumber ini ditolak.")}>Tangguhkan</button>
-                : <button className="btn sm" disabled={busy || !why[s.id]?.trim()} onClick={() => setStatus(s, "ACTIVE", "Sumber diaktifkan kembali.")}>Aktifkan kembali</button>}
-              <button className="btn sm ghost danger-text" disabled={busy || !why[s.id]?.trim()} onClick={() => setStatus(s, "RETIRED", "Sumber dipensiunkan.")}>Pensiunkan</button>
-            </div>}
-          </li>)}</ul> : <Empty>Belum ada sumber.</Empty>}
-        </section>
-      </div>
-      <aside>
-        {maker ? <section className="panel">
-          <h2>Daftarkan sumber</h2>
-          <div className="form">
-            <label className="field">Nama sumber<input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="JDIH Otoritas Jasa Keuangan" /></label>
-            <label className="field">Kategori<select value={f.category} onChange={e => setF({ ...f, category: e.target.value })}>{CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-            <label className="field">Penerbit<input value={f.issuer_name} onChange={e => setF({ ...f, issuer_name: e.target.value })} placeholder="Otoritas Jasa Keuangan" /></label>
-            <label className="field">Alamat situs (base URL)<input value={f.base_url} onChange={e => setF({ ...f, base_url: e.target.value })} placeholder="https://www.ojk.go.id" /></label>
-            <label className="field">Awalan URL yang diizinkan (satu per baris, opsional)<textarea rows={2} value={f.allow} onChange={e => setF({ ...f, allow: e.target.value })} placeholder="https://www.ojk.go.id/id/regulasi/" /></label>
-            <label className="field">Pernyataan penggunaan yang diizinkan<textarea rows={2} value={f.permitted_use_statement} onChange={e => setF({ ...f, permitted_use_statement: e.target.value })} placeholder="Dokumen publik; dipakai untuk keperluan akademik dengan sitasi sumber." /></label>
-            <label className="field">Kewajiban sitasi (opsional)<input value={f.citation_requirement_text} onChange={e => setF({ ...f, citation_requirement_text: e.target.value })} /></label>
-            <button className="btn primary" disabled={busy || !f.name.trim() || !f.issuer_name.trim() || !f.base_url.trim()} onClick={create}>Daftarkan & ajukan</button>
-          </div>
-        </section> : <section className="panel"><h2>Tentang registri</h2>
-          <p className="small muted">Administrator Sistem mengelola registri dan status operasional sumber. Keputusan permitted-use hanya dilakukan Manajer Kepatuhan.</p></section>}
-      </aside>
-    </div>
-  </>;
+  const [rows, reload, err] = useLoad<Source[]>(() => api("/corpus/sources"), [], ctx.notify), [open, setOpen] = useState(""), [add, setAdd] = useState(false), { run, busy } = useAction(ctx.notify, reload), role = ctx.me.role, maker = can(role, "source_write"), checker = can(role, "source_approve"), steward = role === "SYSTEM_ADMINISTRATOR", s = rows?.find(x => x.id === open);
+  const status = (x: Source, st: string, reason: string, ok: string) => run(() => api(`/corpus/sources/${x.id}/status`, { body: { status: st, reason } }), ok), sorted = [...(rows || [])].sort((a, b) => Number(b.status === "PENDING_USE_REVIEW") - Number(a.status === "PENDING_USE_REVIEW"));
+  return <><PageHead title="Source registry" intro="Official sites that documents may come from. The Compliance Manager approves how each source may be used.">{maker && <button className="btn primary" onClick={() => setAdd(true)}>Register source</button>}</PageHead>
+    {add && <Dialog wide title="Register a source" onClose={() => setAdd(false)}><NewSource ctx={ctx} onDone={() => { setAdd(false); reload(); }} /></Dialog>}
+    <section className="panel flush">{!rows ? <Waiting what="sources" err={err} retry={reload} /> : <Table head={["Source", "Issuer", "Documents", "Status"]} empty="No source is registered yet." rows={sorted.map(x => ({ id: x.id, main: NAMES[x.name] || x.name, sub: x.base_url, open: () => setOpen(x.id), cells: [x.issuer_name, x.documents, <Status s={x.status} />] }))} />}</section><Monitored ctx={ctx} maker={maker} checker={checker} />
+    {s && <Dialog wide title={NAMES[s.name] || s.name} onClose={() => setOpen("")}>{!["SUSPENDED", "RETIRED"].includes(s.status) ? <Flow steps={STEPS} now={s.status} /> : <Status s={s.status} />}<Facts rows={[["Site", <a href={s.base_url} target="_blank" rel="noreferrer">{s.base_url}</a>], ["Issuer", s.issuer_name], ["Permitted use", s.permitted_use_statement || <span className="danger-text">Not filled in, so the source cannot be approved</span>], ["Permitted addresses", s.url_allow_list.join(", ") || "Only the site above"], ["Citation requirement", s.citation_requirement_text], ["Submitted by", s.submitted_by || s.created_by || "Initial data"], ["Approved by", s.approved_by && `${s.approved_by}, ${fmtDate(s.approved_at)}`], ["Returned", s.return_reason]]} />
+      <div className="acts">{maker && s.status === "DRAFT" && <button className="btn primary" disabled={busy} onClick={() => run(() => api(`/corpus/sources/${s.id}/submit`, { method: "POST" }), "Source submitted for review.")}>Submit again</button>}
+        {checker && s.status === "PENDING_USE_REVIEW" && <><ReasonBox label="What must be corrected?" button="Return" busy={busy} onSubmit={reason => run(() => api(`/corpus/sources/${s.id}/decision`, { body: { outcome: "REJECTED", reason } }), "Source returned.")} /><button className="btn primary" disabled={busy || !s.permitted_use_statement} onClick={async () => { if (await ask({ title: "Approve this source?", body: "Documents from this site can then be added to the corpus.", button: "Approve" })) run(() => api(`/corpus/sources/${s.id}/decision`, { body: { outcome: "APPROVED" } }), "Source approved and active."); }}>Approve</button></>}
+        {steward && s.status === "ACTIVE" && <ReasonBox label="Reason" button="Suspend" note="New uploads from this source are refused until it is reactivated." busy={busy} onSubmit={r => status(s, "SUSPENDED", r, "Source suspended.")} />}{steward && s.status === "SUSPENDED" && <ReasonBox label="Reason" button="Reactivate" busy={busy} onSubmit={r => status(s, "ACTIVE", r, "Source reactivated.")} />}{steward && ["ACTIVE", "SUSPENDED"].includes(s.status) && <ReasonBox label="Reason" button="Retire" note="This cannot be undone. Existing documents are kept." danger busy={busy} onSubmit={r => status(s, "RETIRED", r, "Source retired.")} />}</div></Dialog>}</>;
+}
+function NewSource({ ctx, onDone }: { ctx: Ctx; onDone: () => void }) {
+  const [f, setF] = useState({ name: "", category: "OJK", issuer_name: "", base_url: "", allow: "", permitted_use_statement: "", citation_requirement_text: "" }), set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v }), { run, busy } = useAction(ctx.notify, onDone);
+  return <Form onSubmit={() => run(() => api("/corpus/sources", { body: { name: f.name, category: f.category, issuer_name: f.issuer_name, base_url: f.base_url, url_allow_list: f.allow.split("\n").map(x => x.trim()).filter(Boolean), permitted_use_statement: f.permitted_use_statement || null, citation_requirement_text: f.citation_requirement_text || null, submit: true } }), "Source registered and sent to the Compliance Manager.")}>
+    <div className="cols2"><Text label="Name" required value={f.name} onChange={set("name")} /><Select label="Category" empty={null} value={f.category} options={CATEGORIES} onChange={set("category")} /></div><Text label="Issuer" required value={f.issuer_name} onChange={set("issuer_name")} placeholder="Otoritas Jasa Keuangan" /><Text label="Site address" required type="url" value={f.base_url} onChange={set("base_url")} placeholder="https://www.ojk.go.id" /><Text label="Permitted-use statement" required rows={2} value={f.permitted_use_statement} onChange={set("permitted_use_statement")} placeholder="Public documents, used for academic purposes with a citation of the source." /><Text label="Permitted address prefixes (optional)" rows={2} value={f.allow} onChange={set("allow")} hint="One per line" placeholder="https://www.ojk.go.id/id/regulasi/" /><Text label="Citation requirement (optional)" value={f.citation_requirement_text} onChange={set("citation_requirement_text")} /><div><Submit busy={busy}>Register source</Submit></div></Form>;
+}
+function Monitored({ ctx, maker, checker }: { ctx: Ctx; maker: boolean; checker: boolean }) {
+  const [rows, reload] = useLoad<any[]>(() => api("/corpus/curated-urls"), [], ctx.notify), { run, busy } = useAction(ctx.notify, reload), decide = (id: string, body: object, ok: string) => run(() => api(`/corpus/curated-urls/${id}/decision`, { body }), ok);
+  return <Panel flush title="Monitored addresses" sub="Checked once a week. A changed file becomes a draft version and is never published automatically.">{rows && <Table size={6} head={["Document", "Last check", "Status", "Action"]} empty="No address is monitored yet. Propose one in Corpus management, under Fetch from official site." rows={rows.map(c => ({ id: c.id, main: c.document, sub: <a className="break" href={c.url} target="_blank" rel="noreferrer">{c.url}</a>, cells: [c.last_checked_at ? fmtTime(c.last_checked_at) : "Not checked yet", <Status s={c.state} />, <div className="acts">{checker && c.state === "PENDING_APPROVAL" && c.proposed_by_id !== ctx.me.user_id && <><button className="btn" disabled={busy} onClick={() => decide(c.id, { outcome: "APPROVED" }, "Address approved.")}>Approve</button><ReasonBox label="Reason" button="Reject" busy={busy} onSubmit={reason => decide(c.id, { outcome: "REJECTED", reason }, "Address rejected.")} /></>}{maker && c.state === "ACTIVE" && <button className="btn" disabled={busy} onClick={() => run(() => api(`/corpus/curated-urls/${c.id}/disable`, { method: "POST" }), "Monitoring stopped.")}>Stop</button>}</div>] }))} />}</Panel>;
 }

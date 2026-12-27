@@ -106,11 +106,16 @@ notepad .env
 | `REDIS_URL` | – | `redis://redis:6379/0` | Antrean Celery |
 | `JWT_SECRET_KEY` | Ya | – | ≥ 32 karakter acak |
 | `JWT_ALGORITHM` | – | `HS256` | |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | – | `480` | Masa berlaku login (8 jam) |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | – | `30` | Masa berlaku token akses; diperbarui otomatis selama aplikasi dipakai |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | – | `7` | Setelah ini pengguna harus masuk lagi |
+| `CLAMAV_HOST`, `CLAMAV_REQUIRED` | – | kosong, `false` | Pemindai malware; produksi memakai `clamav` dan `true` |
+| `CORS_ORIGINS` | – | `http://localhost:5173` | Alamat web yang boleh memanggil API langsung |
+| `FETCH_CONTACT` | – | – | Email kontak saat mengambil berkas dari situs regulator |
+| `AGENT_ENABLED`, `AGENT_ALLOW_INTERNAL_DATA`, `AGENT_SEND_EVIDENCE_TEXT` | – | `false` | Asisten AI terjadwal dan data yang boleh dikirim ke LLM |
 | `OPENAI_API_KEY` | Tidak | kosong | Lihat [bagian 4](#4-api-key-dan-llm) |
 | `LLM_MODEL_NAME` | – | `gpt-4o-mini` | Dipakai hanya bila `OPENAI_API_KEY` diisi |
 | `CORPUS_SYNC_AUTO` | – | `true` (bila tidak ditulis) | Sinkronisasi korpus tim lewat folder `data/korpus` (lihat [bagian 6](#6-mengisi-data-awal)) |
-| `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME` | Tidak | – | MinIO **dinonaktifkan** di `docker-compose.yml`; berkas otomatis disimpan di folder `storage/` |
+| `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME` | Tidak | – | Dipakai bila MinIO dijalankan (`docker compose --profile minio up -d`); tanpa itu berkas disimpan di folder `storage/` |
 
 ---
 
@@ -126,7 +131,8 @@ notepad .env
 Catatan:
 - **Copilot "Tanya regulasi" tidak memakai LLM** dalam kondisi apa pun — jawabannya selalu berupa kutipan pasal (*retrieval-only*).
 - Semua hasil AI berstatus `AI_DRAFT`, melewati validasi skema + *grounding check* (kutipan harus persis ada di pasal), dan wajib ditinjau manusia sebelum dipakai.
-- Hanya teks peraturan publik yang dikirim ke LLM; bukti, temuan, dan profil organisasi tidak pernah dikirim.
+- Secara bawaan hanya teks peraturan publik yang dikirim ke LLM. Bukti dan profil organisasi baru dikirim bila `AGENT_ALLOW_INTERNAL_DATA=true`, dan itu hanya boleh untuk data sintetis.
+- Asisten AI terjadwal mati secara bawaan (`AGENT_ENABLED=false`). Bila dinyalakan, hasilnya hanya ringkasan perubahan, usulan label, draf kewajiban, pra-tinjau bukti, dan narasi draf laporan; tidak satu pun keputusan.
 - Setelah mengisi API key: `docker compose up -d` lalu evaluasi ulang dengan `docker compose exec api python -m app.ai.evaluate`.
 
 ---
@@ -141,7 +147,7 @@ docker compose ps
 Tunggu ±30 detik sampai `rcip_postgres` dan `redis` berstatus **healthy**, serta `api` dan `worker` berstatus **Up**.
 
 Saat `api` menyala, dua hal terjadi otomatis:
-1. Migrasi database `alembic upgrade head` (001 → 018).
+1. Migrasi database `alembic upgrade head` (001 → 022).
 2. Impor korpus tim dari folder `data/korpus` (bila `CORPUS_SYNC_AUTO` tidak `false`).
 
 Cek API:
@@ -158,7 +164,7 @@ Database baru hanya berisi struktur tabel. **Pilih salah satu** jenis data:
 
 | | Opsi A — Data minimal + korpus tim | Opsi B — Dataset demo lengkap (disarankan untuk serah terima) |
 |---|---|---|
-| Isi | 8 akun, profil organisasi, korpus dari `data/korpus` | 13 akun, 30 dokumen sintetis dengan **semua status**: keberlakuan, kewajiban, kontrol, bukti, asesmen, temuan, laporan |
+| Isi | 8 akun, profil organisasi, korpus dari `data/korpus` | 13 akun, 50 dokumen sintetis (350 pasal, 107 kewajiban, 104 kontrol) dengan **semua status**: keberlakuan, kewajiban, kontrol, bukti, asesmen, temuan, laporan |
 | Cocok untuk | Mencoba alur dari nol | Melihat semua fitur langsung terisi, demo, pengujian |
 
 ### Opsi A — Data minimal
@@ -180,6 +186,7 @@ Generator hanya mau berjalan di **database kosong**. Karena korpus tim diimpor o
    ```
    docker compose up -d --build
    docker compose exec api python -m seed.generate --seed 42
+   docker compose exec api python -m seed.scale
    docker compose exec api python -m seed.validate
    ```
    Hasil yang benar: `GENERATE OK (seed=42, ...)` lalu `HASIL: SEMUA INVARIAN TERPENUHI`.
@@ -265,7 +272,10 @@ Pembuat tidak pernah bisa menyetujui pekerjaannya sendiri (`SOD_VIOLATION`).
   - **Tahun** diisi 4 digit (1945–2100), atau dikosongkan agar diambil dari nomor.
 - Periksa teks pasal: **Konfirmasi teks** / **Koreksi teks** → **Publikasikan**. Versi terbit tidak dapat diubah.
 - **Perubahan regulasi** → pilih Dokumen, Dari, Ke → **Bandingkan** → isi alasan → **Konfirmasi material** / **Bukan material**; ragu → tulis pertanyaan → **Eskalasi** ke Peninjau Hukum.
-- **Relasi dokumen** → **Usulkan relasi** (mengubah, mencabut, mencabut sebagian, menggantikan, merujuk).
+- **Relasi dokumen** → **Usulkan relasi** (mengubah, mencabut, mencabut sebagian, menggantikan, merujuk, melaksanakan, terbitan ulang, ralat). Relasi yang keliru ditarik lewat **Relasi ini keliru?** dan disetujui Manajer.
+- **Ambil dari situs resmi**: satu dokumen, satu URL dari sumber yang sudah disetujui. **Usulkan pantau mingguan** bila URL itu perlu diperiksa berkala.
+- Tanggal penetapan dan pengundangan wajib terisi sebelum dokumen dipublikasikan.
+- Peraturan perubahan (Pasal I/II) yang relasinya disetujui otomatis menghasilkan daftar perubahan per pasal pada peraturan yang diubahnya.
 - Ubah data dokumen: di daftar **Dokumen**, klik **Ubah** pada dokumen yang dimaksud (juga untuk dokumen yang belum punya versi) → ubah isian → **Simpan**. Nomor dikunci bila dokumen pernah terbit. Penarikan versi terbit: **Ajukan tarik vN**.
 
 ### Peninjau Hukum (`legal`)
@@ -277,17 +287,22 @@ Pembuat tidak pernah bisa menyetujui pekerjaannya sendiri (`SOD_VIOLATION`).
 ### Pejabat Kepatuhan (`officer`)
 - **Keberlakuan** → **Susun keputusan** → pilih peraturan, keputusan, alasan, sitasi pasal → **Ajukan ke Manajer Kepatuhan**.
 - Setelah keberlakuan disetujui: **Korpus & pasal** → pasal → **Ekstrak kewajiban** (draf AI) atau **Susun manual**.
-- **Kewajiban** → tab `AI_DRAFT` → **Mengapa AI mengusulkan ini?** → pilih pemilik → **Validasi & ajukan persetujuan**; tafsir diperdebatkan → **Eskalasi**.
+- **Kewajiban** → tab `AI_DRAFT` → **Mengapa AI mengusulkan ini?** → buka **Validasi draf**, lengkapi seluruh isian wajib → **Validasi & ajukan persetujuan**; tafsir diperdebatkan → **Eskalasi**.
 - **Risiko & kontrol** → **Tambah risiko**, **Tambah kontrol**, **Petakan ke kewajiban**, tinjau bukti (**Terima** / **Tolak**), **Catat kesimpulan asesmen** → **Ajukan sign-off**.
 - **Register temuan** → **Pindai kesenjangan** / **Catat temuan** → **Tambah tindakan** → **Ajukan penutupan**.
-- **Laporan kepatuhan** → **Bangkitkan draf** → **Ajukan penerbitan**.
+- **Permintaan bukti** → **Minta bukti** dari pemilik kontrol dengan tenggat. Bukti yang Anda unggah sendiri harus ditinjau Pejabat lain.
+- **Kampanye asesmen** → **Rencanakan** → **Mulai** → nilai setiap kontrol → **Ajukan pengesahan**.
+- **Tenggat & kepemilikan** → tandai jadwal *Terpenuhi* (menunjuk bukti) atau *Tidak terpenuhi*.
+- **Laporan kepatuhan** → **Bangkitkan draf** (seluruhnya, atau peraturan tertentu) → **Ajukan penerbitan**. Unduh PDF/DOCX/CSV dalam bahasa Indonesia atau Inggris.
 
 ### Manajer Kepatuhan (`manager`)
-- Menyetujui/mengembalikan di enam titik kendali (tabel di atas), relasi dokumen, sumber regulasi, dan penarikan versi (**Setujui penarikan**).
+- Menyetujui/mengembalikan di enam titik kendali (tabel di atas), relasi dokumen, sumber regulasi, penarikan versi dan relasi (**Setujui penarikan**), URL yang dipantau, perubahan profil organisasi, dan penetapan pemilik. Mengesahkan kampanye asesmen.
 - **Terima risiko** pada temuan (bukan berarti terselesaikan), **Buka kembali** temuan tertutup, **Tarik laporan** terbit.
 
 ### Pemilik Kontrol (`owner`)
 - **Kontrol saya**: kewajiban & kontrol miliknya sendiri, unggah bukti, self-assessment, kerjakan tindakan remediasi (**Mulai kerjakan**, **Tandai selesai**).
+- **Tenggat & kepemilikan**: **Terima** atau **Tolak** penugasan sebagai pemilik.
+- **Permintaan bukti**: **Tanggapi** dengan mengunggah bukti atau menyatakan tidak tersedia (menjadi temuan).
 
 ### Auditor Internal (`auditor`) — hanya baca
 - **Ruang auditor**: telusuri laporan → pasal sumber, pasal → status kepatuhan, kelengkapan jejak audit, log AI & riwayat maker-checker, verifikasi hash bukti.
@@ -297,9 +312,10 @@ Pembuat tidak pernah bisa menyetujui pekerjaannya sendiri (`SOD_VIOLATION`).
 - **Beranda / Postur kepatuhan**: temuan kritis & tinggi, gap material, tren, tenggat remediasi, laporan terbit. Draf AI tidak dihitung.
 
 ### Administrator (`admin`)
-- **Administrasi**: konfigurasi runtime (teraudit), pengguna & penetapan peran (kombinasi peran berbahaya ditolak `SOD_ROLE_CONFLICT`), pemantauan job, metrik layanan, taksonomi & aturan klasifikasi. Di **Sumber regulasi**, Administrator mengatur status sumber (**Tangguhkan** / **Aktifkan kembali** / **Pensiunkan**).
+- **Administrasi**: konfigurasi runtime (teraudit), pengguna & penetapan peran (kombinasi peran berbahaya ditolak `SOD_ROLE_CONFLICT`), pemantauan job, metrik layanan, taksonomi & aturan klasifikasi, serta pengalihan persetujuan yang terblokir pemisahan tugas. Di **Sumber regulasi**, Administrator mengatur status sumber (**Tangguhkan** / **Aktifkan kembali** / **Pensiunkan**).
 
 ### Semua peran
+- **Notifikasi** di kanan atas: tugas, tenggat, eskalasi, dan persetujuan untuk Anda.
 - **Tanya regulasi** (copilot): jawaban selalu bersitasi pasal; pertanyaan di luar korpus ditolak.
 - **Pencarian** di bilah atas: peraturan, kewajiban, temuan.
 
@@ -309,12 +325,12 @@ Pembuat tidak pernah bisa menyetujui pekerjaannya sendiri (`SOD_VIOLATION`).
 
 | Perintah | Fungsi | Hasil yang diharapkan |
 |---|---|---|
-| `docker compose exec api pytest -q` | Seluruh test otomatis (unit, invarian DB, RBAC/SoD, alur end-to-end, AI) | `183 passed` |
-| `docker compose exec api python -m seed.validate` | 15 invarian integritas data | `HASIL: SEMUA INVARIAN TERPENUHI` |
+| `docker compose exec api pytest -q` | Seluruh test otomatis (unit, invarian DB, RBAC/SoD, alur end-to-end, AI) | `223 passed` (1 tes OCR dapat dilewati bila Tesseract tidak ada) |
+| `docker compose exec api python -m seed.validate` | 20 invarian integritas data | `HASIL: SEMUA INVARIAN TERPENUHI` |
 | `docker compose exec api python -m app.ai.evaluate` | Evaluasi AI → `docs/ai_evaluation_report.md` | Semua target tercapai |
 | `cd web && npm run build` | Cek tipe TypeScript + build frontend | tanpa error |
 
-Test memakai database terpisah **`rcip_test`** (dibuat otomatis), sehingga data di `rcip_db` tidak tersentuh. CI GitHub Actions (`.github/workflows/ci.yml`) menjalankan migrasi → `seed.run` → `seed.validate` → `pytest` dan `npm ci` → `npm run build` pada setiap push dan pull request.
+Test memakai database terpisah **`rcip_test`** (dibuat otomatis), sehingga data di `rcip_db` tidak tersentuh. CI GitHub Actions (`.github/workflows/ci.yml`) menjalankan `ruff`, `pip-audit`, pemeriksaan rahasia, migrasi (naik-turun-naik), data demo, `seed.validate`, `pytest` dengan cakupan minimal 80%, serta `npm audit` dan `npm run build` pada setiap push dan pull request.
 
 ---
 
@@ -388,22 +404,25 @@ Panduan operasional lebih lengkap: [docs/deployment_guide.md](docs/deployment_gu
 RCIP_Platform/
 ├── app/                    Backend FastAPI
 │   ├── main.py             Titik masuk API, daftar router, /health, impor korpus saat start
-│   ├── worker.py           Celery: kirim event outbox (10 dtk), aktivasi dokumen jatuh tempo (1 jam)
+│   ├── worker.py           Celery: event outbox (10 dtk), aktivasi dokumen (1 jam), tenggat & eskalasi (harian), URL terkurasi (mingguan)
 │   ├── ai/                 AI Gateway (gateway.py), templat prompt, evaluasi (evaluate.py)
 │   ├── corpus/             Sumber, dokumen, versi, segmentasi pasal, diff, relasi, taksonomi, sinkronisasi korpus
 │   ├── compliance/         Keberlakuan, kewajiban, posisi hukum, risiko/kontrol, bukti, asesmen, temuan, laporan
 │   ├── copilot/            Tanya regulasi (retrieval-only) + tinjauan jawaban
 │   ├── platform/           Login/JWT, RBAC, maker-checker, audit, konfigurasi, pengguna
 │   └── shared/             Konfigurasi .env, database, matriks RBAC, penyimpanan berkas, penyamaran data
-├── alembic/versions/       Migrasi database 001–018 (skema, trigger, CHECK constraint)
+├── alembic/versions/       Migrasi database 001–022 (skema, trigger, CHECK constraint)
 ├── seed/                   seed.run (minimal), generate.py (dataset demo), validate.py, demo_passwords.py
 ├── data/korpus/            Korpus tim yang dibagikan lewat Git
-├── tests/                  183 test pytest
+├── tests/                  224 test pytest
 ├── web/                    Frontend React + TypeScript (src/pages = satu berkas per halaman)
 ├── docs/                   Dokumentasi teknis, bisnis, governance
+├── data/kurasi/            Daftar kurasi peraturan resmi yang harus dilengkapi tim
 ├── docker/postgres/        pg_hba.conf (semua koneksi database wajib password)
-├── scripts/                gen_secret_key.py, gen_permissions_ts.py
-├── docker-compose.yml      Layanan postgres, redis, api, worker (MinIO dinonaktifkan)
+├── docker/nginx/           Image web produksi: build frontend + TLS + proksi /api
+├── scripts/                gen_secret_key.py, gen_permissions_ts.py, backup.sh (cadangan database + berkas)
+├── docker-compose.yml      Pengembangan: postgres, redis, api, worker (MinIO & ClamAV opsional lewat --profile)
+├── docker-compose.prod.yml Produksi: + nginx/TLS, ClamAV, MinIO, penjadwal terpisah, cadangan harian
 ├── Dockerfile              Image Python 3.11 + Tesseract OCR
 ├── Makefile                Pintasan perintah (make up, make test, make backup, ...)
 └── .env.example            Contoh konfigurasi
@@ -415,7 +434,7 @@ RCIP_Platform/
 
 - Kredensial hanya di `.env` (ada di `.gitignore`). Tidak ada password/secret cadangan di kode, `docker-compose.yml`, atau CI.
 - Database wajib password untuk semua koneksi, termasuk dari dalam container (`docker/postgres/pg_hba.conf`, SCRAM-SHA-256). Port 5432 dan 6379 hanya terbuka untuk localhost.
-- Password pengguna di-hash PBKDF2-SHA256 (120.000 iterasi); token JWT HS256; percobaan login gagal dibatasi (`429 TOO_MANY_ATTEMPTS`).
+- Password pengguna di-hash Argon2id (hash PBKDF2 lama diperbarui sendiri saat login). Token akses 30 menit dengan token penyegar 7 hari yang berotasi; **Keluar** mencabut sesi di server. Akun terkunci 15 menit setelah 5 kali gagal (`429 ACCOUNT_LOCKED`).
 - Hak akses diperiksa di server berdasarkan `app/shared/rbac_matrix.py`; frontend hanya menyembunyikan tombol.
 - Jejak audit, persetujuan, versi dokumen, dan versi pasal terbit tidak dapat diubah (trigger database).
 - Seluruh data organisasi, pengguna, bukti, dan temuan adalah **sintetis**.
@@ -437,6 +456,6 @@ RCIP_Platform/
 | [docs/user_manual.md](docs/user_manual.md) · [docs/demo_scenario.md](docs/demo_scenario.md) | Panduan pengguna dan skenario demo |
 | [docs/risk_register.md](docs/risk_register.md) · [docs/security_privacy_checklist.md](docs/security_privacy_checklist.md) | Governance |
 | [docs/known_limitations_roadmap.md](docs/known_limitations_roadmap.md) | Keterbatasan dan peta jalan |
-| [CHANGELOG_TAHAP2.md](CHANGELOG_TAHAP2.md) · [CHANGELOG_TAHAP3.md](CHANGELOG_TAHAP3.md) | Riwayat perubahan |
+| [CHANGELOG_TAHAP2.md](CHANGELOG_TAHAP2.md) · [CHANGELOG_TAHAP3.md](CHANGELOG_TAHAP3.md) · [CHANGELOG_TAHAP4.md](CHANGELOG_TAHAP4.md) | Riwayat perubahan |
 
 Di luar repository (minta ke tim): dokumen FRD (RCIP-FRD-001), TRD (RCIP-TRD-001), dan **pitch deck dalam bentuk PowerPoint (.pptx)**.

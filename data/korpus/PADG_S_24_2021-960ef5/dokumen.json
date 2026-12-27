@@ -2,9 +2,12 @@
   "canonical_number": "PADG S-24/2021",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2024-04-16",
   "format": 2,
+  "gazette_ref": null,
   "id": "d72b6108-2a40-4f12-b963-f37f67814c1f",
   "instrument_type": "PADG",
+  "is_synthetic": true,
   "issuer": "Bank Indonesia",
   "labels": [
     {
@@ -15,6 +18,8 @@
       "value": "Sistem pembayaran"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2024-04-18",
   "source": {
     "base_url": "https://www.bi.go.id",
     "category": "BANK_INDONESIA",
@@ -23,5 +28,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Standar Nasional Quick Response Code untuk Pembayaran"
+  "title_id": "Standar Nasional Quick Response Code untuk Pembayaran",
+  "unverified_source": false,
+  "year": null
 }

@@ -2,9 +2,12 @@
   "canonical_number": "POJK S-05/2016",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2022-11-15",
   "format": 2,
+  "gazette_ref": null,
   "id": "445dcc38-341c-4494-8d36-6dfcc28ebd70",
   "instrument_type": "POJK",
+  "is_synthetic": true,
   "issuer": "Otoritas Jasa Keuangan",
   "labels": [
     {
@@ -15,6 +18,8 @@
       "value": "Bank umum"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2022-11-17",
   "source": {
     "base_url": "https://www.ojk.go.id",
     "category": "OJK",
@@ -23,5 +28,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Rencana Bisnis Bank Umum"
+  "title_id": "Rencana Bisnis Bank Umum",
+  "unverified_source": false,
+  "year": null
 }

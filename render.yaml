@@ -9,7 +9,7 @@ services:
     runtime: docker
     plan: free
     healthCheckPath: /health
-    dockerCommand: sh -c "alembic upgrade head && python -m seed.generate --seed 42 && uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    dockerCommand: sh -c "alembic upgrade head && (python -m seed.generate --seed 42 && python -m seed.scale || true) && uvicorn app.main:app --host 0.0.0.0 --port $PORT"
     envVars:
       - key: DATABASE_URL
         fromDatabase: {name: rcip-db, property: connectionString}
@@ -18,4 +18,4 @@ services:
       - key: ENVIRONMENT
         value: production
       - key: CORPUS_SYNC_AUTO
-        value: "true"
+        value: "false"

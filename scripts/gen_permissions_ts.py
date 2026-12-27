@@ -17,4 +17,7 @@ out = ("// DIBANGKITKAN dari app/shared/rbac_matrix.py — jangan diedit tangan.
 if "--stdout" in sys.argv:
     sys.stdout.write(out)
 else:
-    Path(__file__).resolve().parent.parent.joinpath("web/src/permissions.ts").write_text(out, encoding="utf-8")
+    f = Path(__file__).resolve().parent.parent / "web/src/permissions.ts"
+    # akhir baris berkas yang ada dipertahankan supaya diff Git hanya memuat baris yang benar-benar berubah
+    crlf = f.exists() and b"\r\n" in f.read_bytes()
+    f.write_bytes((out.replace("\n", "\r\n") if crlf else out).encode("utf-8"))

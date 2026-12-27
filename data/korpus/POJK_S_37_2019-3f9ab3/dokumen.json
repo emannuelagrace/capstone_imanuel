@@ -2,9 +2,12 @@
   "canonical_number": "POJK S-37/2019",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2023-01-28",
   "format": 2,
+  "gazette_ref": null,
   "id": "f63fce41-3a9a-4a5e-9761-32ed069f14f1",
   "instrument_type": "POJK",
+  "is_synthetic": true,
   "issuer": "Otoritas Jasa Keuangan",
   "labels": [
     {
@@ -22,6 +25,8 @@
       "value": "Pelaporan dan pengungkapan"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2023-01-30",
   "source": {
     "base_url": "https://www.ojk.go.id",
     "category": "OJK",
@@ -30,5 +35,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Transparansi dan Publikasi Laporan Bank Umum"
+  "title_id": "Transparansi dan Publikasi Laporan Bank Umum",
+  "unverified_source": false,
+  "year": null
 }

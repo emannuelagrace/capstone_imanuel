@@ -29,6 +29,24 @@ class RegulatorySource(Base):
     approved_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
     approved_at = Column(DateTime(timezone=True))
     return_reason = Column(String)
+    consecutive_failures = Column(Integer, nullable=False, default=0)  # 3 kegagalan berturut-turut → SUSPENDED
+
+
+class CuratedUrl(Base):
+    """URL dokumen yang dikurasi manusia (RKR-07, Q-04). Bukan crawler: hanya URL ini yang diambil, satu per satu."""
+    __tablename__ = "curated_url"
+    __table_args__ = S
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    document_id = Column(UUID(as_uuid=True), ForeignKey("corpus.document.id", ondelete="CASCADE"), nullable=False)
+    url = Column(String, nullable=False, unique=True)
+    state = Column(String, nullable=False, default="PENDING_APPROVAL")  # PENDING_APPROVAL | ACTIVE | REJECTED | DISABLED
+    proposed_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"), nullable=False)
+    proposed_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    approved_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
+    approved_at = Column(DateTime(timezone=True))
+    last_checked_at = Column(DateTime(timezone=True))
+    last_result = Column(String)
+    last_sha256 = Column(String)
 
 
 class Document(Base):
@@ -54,6 +72,8 @@ class Document(Base):
     enacted_date = Column(Date)             # tanggal penetapan
     promulgated_date = Column(Date)         # tanggal pengundangan
     gazette_ref = Column(String)            # rujukan lembaran/berita negara
+    is_synthetic = Column(Boolean, nullable=False, default=False)       # teks buatan untuk demo, bukan teks resmi
+    unverified_source = Column(Boolean, nullable=False, default=False)  # RKR-06 UNVERIFIED_SOURCE: memblokir laporan
 
 
 class DocumentVersion(Base):
@@ -104,6 +124,7 @@ class Provision(Base):
     provision_type = Column(String, nullable=False)
     number_label = Column(String, nullable=False)
     hierarchical_path = Column(String, nullable=False)
+    namespace = Column(String, nullable=False, default="SUBSTANTIVE")  # AMENDING = Pasal I/II peraturan perubahan
 
 
 class ProvisionVersion(Base):
@@ -129,6 +150,7 @@ class ChangeSet(Base):
     # FR-RCI-001: pemicu (MANUAL | NEW_VERSION_PUBLISHED | RELATIONSHIP_AMENDS) dan penanda lintas dokumen
     trigger_type = Column(String, nullable=False, default="MANUAL")
     is_cross_document = Column(Boolean, nullable=False, default=False)
+    flags = Column(JSONB, nullable=False, default=list)  # mis. PARSE_ARTEFACT_SUSPECTED
     created_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
@@ -161,6 +183,9 @@ class Change(Base):
     ai_material = Column(Boolean)
     return_reason = Column(Text)
     impact = Column(JSONB, nullable=False, default=dict)
+    instruction = Column(JSONB)  # instruksi amandemen: {action, target_label, new_label, new_text}
+    claimed_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
+    claimed_at = Column(DateTime(timezone=True))
 
 
 class Relationship(Base):
@@ -182,6 +207,9 @@ class Relationship(Base):
     rejected_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))                                                    # alasan penolakan Manajer
     # FR-RKM-009 krit. 4: pasal dokumen target yang dicabut (wajib untuk PARTIALLY_REVOKES)
     affected_provisions = Column(JSONB, nullable=False, default=list)
+    retract_reason = Column(Text)
+    retract_requested_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
+    retracted_by = Column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
 
 class TaxonomyLabel(Base):
     __tablename__ = "taxonomy_label"

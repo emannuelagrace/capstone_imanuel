@@ -79,8 +79,57 @@ def db():
     s.close()
 
 
+class DefaultsClient(TestClient):
+    """TestClient yang melengkapi field wajib yang BUKAN fokus sebuah tes (tanggal hukum dokumen, skema kewajiban lengkap,
+    pernyataan data sintetis, atribut risiko/kontrol). Field yang dikirim tes tidak pernah ditimpa.
+    Untuk menguji field wajibnya sendiri, pakai fixture `raw_client`."""
+
+    def post(self, url, *a, **kw):
+        path, body = str(url), kw.get("json")
+        if path.endswith("/corpus/documents") and isinstance(body, dict):
+            kw["json"] = {"enacted_date": "2026-01-02", "promulgated_date": "2026-01-03", **body}
+        elif "/obligations/" in path and path.endswith("/validate") and isinstance(body, dict):
+            kw["json"] = {**complete_obligation(self, path.split("/")[-2], kw.get("headers")), **body}
+        elif path.endswith("/evidence") and kw.get("files"):
+            kw["data"] = {"synthetic_acknowledged": "true", **(kw.get("data") or {})}
+        elif path.endswith("/compliance/risks") and isinstance(body, dict):
+            sev = body.get("severity", "MEDIUM")
+            level = {"CRITICAL": ("HIGH", "HIGH"), "HIGH": ("HIGH", "MEDIUM"), "MEDIUM": ("MEDIUM", "MEDIUM"), "LOW": ("LOW", "LOW")}[sev]
+            kw["json"] = {"likelihood": level[0], "impact": level[1], "category": "REGULATORY", "acknowledge_duplicate": True,
+                          "owner_id": uid(self, kw["headers"], "owner"), **{k: v for k, v in body.items() if k != "severity"}}
+        elif path.endswith("/compliance/controls") and isinstance(body, dict):
+            kw["json"] = {"expected_evidence_type": "Log pelaksanaan", **body}
+        return super().post(url, *a, **kw)
+
+
+def complete_obligation(client, ob_id, headers) -> dict:
+    """Isian lengkap skema FRD §11.3 untuk draf yang ada, tanpa menimpa hasil ekstraksi."""
+    rows = client.get(f"{P}/compliance/obligations", headers=headers).json().get("data") or []
+    ob = next((o for o in rows if o["id"] == ob_id), {})
+    out = {"regulated_entity": "Bank Umum", "condition_text": "ALWAYS", "frequency": "EVENT_DRIVEN", "required_evidence": "Tanda terima laporan",
+           "materiality": "HIGH", "obligation_character": "TATA_KELOLA", "reporting_recipient": "Otoritas Jasa Keuangan"}
+    if not (ob.get("required_actions") or ob.get("prohibited_actions")):
+        out["required_actions"] = ["Melaksanakan ketentuan"]
+    if not ob.get("deadline_type"):
+        out["deadline_type"] = "NONE"
+    return {k: v for k, v in out.items() if not ob.get(k)}
+
+
 @pytest.fixture(scope="session")
 def client():
+    return DefaultsClient(app)
+
+
+def second_officer(client) -> dict:
+    """Pejabat Kepatuhan kedua: bukti yang diunggah Pejabat pertama harus ditinjau orang lain."""
+    client.post(f"{P}/admin/users", headers=login(client, "admin"), json={"username": "officer_b", "email": "officer_b@bank-sinar.example",
+                                                                         "password": "officer_b123", "roles": ["COMPLIANCE_OFFICER"]})
+    return login(client, "officer_b")
+
+
+@pytest.fixture(scope="session")
+def raw_client():
+    """Klien apa adanya, tanpa pelengkap field."""
     return TestClient(app)
 
 

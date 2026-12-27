@@ -2,9 +2,12 @@
   "canonical_number": "POJK S-05/2024",
   "created_at": "2018-08-15T17:26:00.000000+00:00",
   "deleted_at": null,
+  "enacted_date": "2026-05-11",
   "format": 2,
+  "gazette_ref": null,
   "id": "dc570131-f8e1-4aa7-8bce-abdeeededb07",
   "instrument_type": "POJK",
+  "is_synthetic": true,
   "issuer": "Otoritas Jasa Keuangan",
   "labels": [
     {
@@ -22,6 +25,8 @@
       "value": "Tata kelola"
     }
   ],
+  "meta_updated_at": "2026-12-27T00:00:00.000000+00:00",
+  "promulgated_date": "2026-05-13",
   "source": {
     "base_url": "https://www.ojk.go.id",
     "category": "OJK",
@@ -30,5 +35,7 @@
     "permitted_use_statement": null,
     "status": "ACTIVE"
   },
-  "title_id": "Tata Kelola Bank Perkreditan Rakyat (BPR)"
+  "title_id": "Tata Kelola Bank Perkreditan Rakyat (BPR)",
+  "unverified_source": false,
+  "year": null
 }

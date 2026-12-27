@@ -1,10 +1,19 @@
 storage/
+backups/
 .env
+.env.*
+!.env.example
 web/node_modules/
 web/dist/
 __pycache__/
 .pytest_cache/
+.ruff_cache/
+.coverage
 *.sql
+*.dump
+# Sertifikat & kunci TLS (buat sendiri; lihat docs/deployment_guide.md)
+docker/nginx/certs/*
+!docker/nginx/certs/.gitkeep
 
 # Jadwal runtime Celery beat (dibuat otomatis oleh worker)
 celerybeat-schedule*
