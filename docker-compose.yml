@@ -1,7 +1,6 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: rcip_postgres
     # Kredensial HANYA dari file .env (tanpa nilai cadangan di sini); compose berhenti dengan pesan bila belum diisi.
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?isi POSTGRES_USER di file .env}
@@ -29,17 +28,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-
-  # Opsional: docker compose --profile minio up -d   (tanpa ini berkas disimpan di folder storage/)
-  minio:
-    image: minio/minio:latest
-    profiles: ["minio"]
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-}
-    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
-    volumes: [minio_data:/data]
 
   # Opsional: docker compose --profile scan up -d, lalu isi CLAMAV_HOST=clamav di .env (butuh ±2 GB RAM)
   clamav:
@@ -69,5 +57,4 @@ services:
 
 volumes:
   postgres_data:
-  minio_data:
   clamav_data:
