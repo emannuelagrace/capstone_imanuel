@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Regulatory & Compliance Intelligence Platform (RCIP)",
+    "title": "RCIP Platform",
     "description": "RCIP API — kontrak v1. Semua endpoint (kecuali /auth/login, /auth/refresh, dan /health) memerlukan Bearer JWT.",
     "version": "1.0.0"
   },
