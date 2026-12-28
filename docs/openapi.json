@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Regulatory & Compliance Intelligence Platform (RCIP)",
-    "description": "RCIP API — kontrak v1. Semua endpoint (kecuali /auth/login dan /health) memerlukan Bearer JWT.",
+    "description": "RCIP API — kontrak v1. Semua endpoint (kecuali /auth/login, /auth/refresh, dan /health) memerlukan Bearer JWT.",
     "version": "1.0.0"
   },
   "paths": {
@@ -12,7 +12,7 @@
           "platform"
         ],
         "summary": "Login",
-        "description": "Pembatasan laju: percobaan gagal per (akun, IP) per 60 detik (auth.max_failed_logins_per_minute).",
+        "description": "FR-GOV-001: 5 kegagalan berturut-turut mengunci akun 15 menit (auth.lockout_threshold / auth.lockout_minutes).\nHitungan disimpan di database, jadi berlaku untuk semua proses API. Login berhasil maupun gagal diaudit.",
         "operationId": "login_api_v1_auth_login_post",
         "requestBody": {
           "content": {
@@ -46,6 +46,75 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Refresh",
+        "description": "Tukar refresh token (sekali pakai) dengan token akses dan refresh token baru.",
+        "operationId": "refresh_api_v1_auth_refresh_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Logout",
+        "description": "Akhiri sesi ini; token akses dan refresh token-nya langsung tidak berlaku.",
+        "operationId": "logout_api_v1_auth_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/auth/me": {
@@ -422,6 +491,56 @@
               ],
               "title": "Actor"
             }
+          },
+          {
+            "name": "date_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date From"
+            }
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date To"
+            }
+          },
+          {
+            "name": "before_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
+            }
           }
         ],
         "responses": {
@@ -534,6 +653,40 @@
               ],
               "title": "Actor"
             }
+          },
+          {
+            "name": "date_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date From"
+            }
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date To"
+            }
           }
         ],
         "responses": {
@@ -542,6 +695,204 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "My Notifications",
+        "operationId": "my_notifications_api_v1_notifications_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Unread Only"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/read": {
+      "post": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Mark Read",
+        "description": "Tandai satu notifikasi (atau semuanya bila notification_id kosong) sebagai sudah dibaca.",
+        "operationId": "mark_read_api_v1_notifications_read_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "notification_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Notification Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/sod-blocks": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "List Sod Blocks",
+        "operationId": "list_sod_blocks_api_v1_admin_sod_blocks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/sod-blocks/{bid}/reassign": {
+      "post": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Reassign Sod Block",
+        "operationId": "reassign_sod_block_api_v1_admin_sod_blocks__bid__reassign_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "bid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Bid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SodReassignIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
               }
             }
           },
@@ -2373,6 +2724,180 @@
         }
       }
     },
+    "/api/v1/corpus/changes/{cid}/claim": {
+      "post": {
+        "tags": [
+          "corpus-review"
+        ],
+        "summary": "Claim Change",
+        "description": "Ambil (atau lepaskan) satu perubahan dari antrean supaya tidak dikerjakan dua orang.",
+        "operationId": "claim_change_api_v1_corpus_changes__cid__claim_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          },
+          {
+            "name": "release",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Release"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/corpus/changesets/{cs_id}/mark-editorial": {
+      "post": {
+        "tags": [
+          "corpus-review"
+        ],
+        "summary": "Mark Editorial",
+        "description": "E5.2: tandai beberapa perubahan sekaligus sebagai EDITORIAL_ONLY dengan satu justifikasi yang tercatat.",
+        "operationId": "mark_editorial_api_v1_corpus_changesets__cs_id__mark_editorial_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cs_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cs Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditorialIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/corpus/changes/{cid}/acknowledge-impact": {
+      "post": {
+        "tags": [
+          "corpus-review"
+        ],
+        "summary": "Acknowledge",
+        "description": "Group B menutup lingkar propagasi: dampak perubahan material sudah dipahami (event IMPACT_ACKNOWLEDGED).",
+        "operationId": "acknowledge_api_v1_corpus_changes__cid__acknowledge_impact_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__corpus__review__AckIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/corpus/changes/{cid}/validate": {
       "post": {
         "tags": [
@@ -2828,6 +3353,122 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/corpus/relationships/{rid}/retract": {
+      "post": {
+        "tags": [
+          "corpus-review"
+        ],
+        "summary": "Request Retraction",
+        "description": "FRD Eksibit 23: Analis menarik relasi. Relasi yang mengubah status hukum menunggu persetujuan Manajer.",
+        "operationId": "request_retraction_api_v1_corpus_relationships__rid__retract_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/corpus/relationships/{rid}/retract-decision": {
+      "post": {
+        "tags": [
+          "corpus-review"
+        ],
+        "summary": "Decide Retraction",
+        "description": "Disetujui → status dokumen target dihitung ulang dan objek hilirnya ditandai lewat event.",
+        "operationId": "decide_retraction_api_v1_corpus_relationships__rid__retract_decision_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionIn"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3658,6 +4299,33 @@
         ]
       }
     },
+    "/api/v1/compliance/obligations/vocabulary": {
+      "get": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Obligation Vocabulary",
+        "description": "Pilihan nilai untuk formulir kewajiban (kosakata tertutup FRD §11.3).",
+        "operationId": "obligation_vocabulary_api_v1_compliance_obligations_vocabulary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/compliance/obligations": {
       "get": {
         "tags": [
@@ -3771,6 +4439,122 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ValidateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/obligations/{ob_id}": {
+      "patch": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Edit Obligation",
+        "description": "Simpan suntingan tanpa mengajukan. Penyunting terakhir tercatat sehingga tidak dapat menyetujui sendiri.",
+        "operationId": "edit_obligation_api_v1_compliance_obligations__ob_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ob_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ob Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObligationFields"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/obligations/{ob_id}/retire": {
+      "post": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Retire Obligation",
+        "description": "FR-AOM-006: ACTIVE/REVIEW_REQUIRED/PENDING_EFFECTIVE → RETIRED, atau SUPERSEDED bila penggantinya disebutkan.",
+        "operationId": "retire_obligation_api_v1_compliance_obligations__ob_id__retire_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ob_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ob Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetireIn"
               }
             }
           }
@@ -4069,6 +4853,52 @@
         ]
       }
     },
+    "/api/v1/compliance/draft": {
+      "post": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Draft",
+        "operationId": "draft_api_v1_compliance_draft_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/compliance/controls": {
       "get": {
         "tags": [
@@ -4184,6 +5014,221 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Update Control",
+        "operationId": "update_control_api_v1_compliance_controls__control_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "control_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Control Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ControlUpdateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/risks/{risk_id}": {
+      "patch": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Update Risk",
+        "operationId": "update_risk_api_v1_compliance_risks__risk_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "risk_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Risk Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RiskUpdateIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Delete Risk",
+        "description": "BR-RCM-001-3: risiko yang tertaut kewajiban/kontrol tidak dapat dihapus, hanya dipensiunkan. Setiap risiko di sini\nselalu tertaut kewajiban, jadi permintaan hapus selalu dijawab RISK_IN_USE.",
+        "operationId": "delete_risk_api_v1_compliance_risks__risk_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "risk_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Risk Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/risks/{risk_id}/retire": {
+      "post": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Retire Risk",
+        "operationId": "retire_risk_api_v1_compliance_risks__risk_id__retire_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "risk_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Risk Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetireObjectIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/compliance/controls/{control_id}/owner": {
@@ -4243,12 +5288,71 @@
         }
       }
     },
+    "/api/v1/compliance/controls/{control_id}/retire": {
+      "post": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Retire Control",
+        "description": "BR-RCM-002-2: kontrol dipensiunkan, tidak dihapus; pemetaan aktifnya menjadi REVIEW_REQUIRED.",
+        "operationId": "retire_control_api_v1_compliance_controls__control_id__retire_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "control_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Control Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetireObjectIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/compliance/obligations/{ob_id}/controls/{control_id}": {
       "post": {
         "tags": [
           "compliance"
         ],
         "summary": "Map Control",
+        "description": "FR-RCM-003: pemetaan memuat cakupan FULL/PARTIAL; PARTIAL wajib menjelaskan kesenjangannya.",
         "operationId": "map_control_api_v1_compliance_obligations__ob_id__controls__control_id__post",
         "security": [
           {
@@ -4272,6 +5376,258 @@
             "schema": {
               "type": "string",
               "title": "Control Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MappingIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Update Mapping",
+        "description": "Ubah cakupan atau konfirmasi ulang pemetaan yang REVIEW_REQUIRED.",
+        "operationId": "update_mapping_api_v1_compliance_obligations__ob_id__controls__control_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ob_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ob Id"
+            }
+          },
+          {
+            "name": "control_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Control Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MappingIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/obligations/{ob_id}/uncontrolled-gap": {
+      "post": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Record Gap",
+        "description": "Cakupan NONE yang dicatat eksplisit → temuan otomatis; tingkatnya mengikuti materialitas kewajiban (BR-RCM-003-3).",
+        "operationId": "record_gap_api_v1_compliance_obligations__ob_id__uncontrolled_gap_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ob_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ob Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GapIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/obligations/{ob_id}/risks/{risk_id}": {
+      "post": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Link Risk",
+        "operationId": "link_risk_api_v1_compliance_obligations__ob_id__risks__risk_id__post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ob_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ob Id"
+            }
+          },
+          {
+            "name": "risk_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Risk Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/controls/{control_id}/evidence/{evidence_id}/link": {
+      "post": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Link Evidence",
+        "operationId": "link_evidence_api_v1_compliance_controls__control_id__evidence__evidence_id__link_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "control_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Control Id"
+            }
+          },
+          {
+            "name": "evidence_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Evidence Id"
             }
           }
         ],
@@ -4578,7 +5934,7 @@
           "applicability"
         ],
         "summary": "Update Profile",
-        "description": "E7.1: perubahan atribut profil → keputusan APPROVED yang bersandar padanya menjadi REVIEW_REQUIRED.",
+        "description": "Pejabat MENGUSULKAN perubahan profil. Profil baru berlaku setelah disetujui Manajer Kepatuhan; versi lama tetap tersimpan.",
         "operationId": "update_profile_api_v1_compliance_profiles__pid__put",
         "security": [
           {
@@ -4606,6 +5962,228 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/profiles/{pid}/versions": {
+      "get": {
+        "tags": [
+          "applicability"
+        ],
+        "summary": "Profile Versions",
+        "operationId": "profile_versions_api_v1_compliance_profiles__pid__versions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "pid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/profiles/changes/{vid}/decision": {
+      "post": {
+        "tags": [
+          "applicability"
+        ],
+        "summary": "Decide Profile Change",
+        "description": "E7.1: setelah disetujui, keputusan APPROVED yang bersandar pada atribut yang berubah menjadi REVIEW_REQUIRED.",
+        "operationId": "decide_profile_change_api_v1_compliance_profiles_changes__vid__decision_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "vid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Vid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/applicability-criteria": {
+      "get": {
+        "tags": [
+          "applicability"
+        ],
+        "summary": "List Criteria",
+        "operationId": "list_criteria_api_v1_compliance_applicability_criteria_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "applicability"
+        ],
+        "summary": "Create Criterion",
+        "operationId": "create_criterion_api_v1_compliance_applicability_criteria_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CriterionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/compliance/applicability-criteria/{cid}/toggle": {
+      "post": {
+        "tags": [
+          "applicability"
+        ],
+        "summary": "Toggle Criterion",
+        "operationId": "toggle_criterion_api_v1_compliance_applicability_criteria__cid__toggle_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -4772,6 +6350,64 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/api/v1/compliance/applicability/{did}": {
+      "patch": {
+        "tags": [
+          "applicability"
+        ],
+        "summary": "Edit Decision",
+        "description": "Sunting draf. Penyunting terakhir tercatat sehingga tidak dapat menyetujuinya sendiri.",
+        "operationId": "edit_decision_api_v1_compliance_applicability__did__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "did",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Did"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionEditIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/compliance/applicability/{did}/escalate": {
@@ -6061,6 +7697,81 @@
         }
       }
     },
+    "/api/v1/compliance/reports/{rid}/export": {
+      "get": {
+        "tags": [
+          "reporting"
+        ],
+        "summary": "Export Report",
+        "description": "Ekspor laporan (PDF, Word, CSV) dalam bahasa Indonesia atau Inggris. Kutipan pasal selalu teks asli Indonesia (DRR-12).",
+        "operationId": "export_report_api_v1_compliance_reports__rid__export_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rid"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pdf",
+                "docx",
+                "csv"
+              ],
+              "type": "string",
+              "default": "pdf",
+              "title": "Format"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "id",
+                "en"
+              ],
+              "type": "string",
+              "default": "id",
+              "title": "Lang"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/compliance/reports/{rid}/regenerate": {
       "post": {
         "tags": [
@@ -7184,6 +8895,1550 @@
         }
       }
     },
+    "/api/v1/copilot/interactions/{iid}/promote": {
+      "post": {
+        "tags": [
+          "copilot"
+        ],
+        "summary": "Promote",
+        "description": "Hasil promosi SELALU draf dan melewati validasi + persetujuan biasa (BR-COP-006-1). Tautan ke interaksi permanen.",
+        "operationId": "promote_api_v1_copilot_interactions__iid__promote_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoteIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/corpus/documents/{doc_id}/fetch": {
+      "post": {
+        "tags": [
+          "corpus-fetch"
+        ],
+        "summary": "Fetch Document",
+        "operationId": "fetch_document_api_v1_corpus_documents__doc_id__fetch_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/corpus/curated-urls": {
+      "get": {
+        "tags": [
+          "corpus-fetch"
+        ],
+        "summary": "List Curated",
+        "operationId": "list_curated_api_v1_corpus_curated_urls_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "corpus-fetch"
+        ],
+        "summary": "Propose Curated",
+        "operationId": "propose_curated_api_v1_corpus_curated_urls_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CuratedIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/corpus/curated-urls/{cid}/decision": {
+      "post": {
+        "tags": [
+          "corpus-fetch"
+        ],
+        "summary": "Decide Curated",
+        "operationId": "decide_curated_api_v1_corpus_curated_urls__cid__decision_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/corpus/curated-urls/{cid}/disable": {
+      "post": {
+        "tags": [
+          "corpus-fetch"
+        ],
+        "summary": "Disable Curated",
+        "operationId": "disable_curated_api_v1_corpus_curated_urls__cid__disable_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/campaigns": {
+      "get": {
+        "tags": [
+          "campaigns"
+        ],
+        "summary": "List Campaigns",
+        "operationId": "list_campaigns_api_v1_compliance_campaigns_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "campaigns"
+        ],
+        "summary": "Create Campaign",
+        "operationId": "create_campaign_api_v1_compliance_campaigns_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/compliance/campaigns/{cid}": {
+      "get": {
+        "tags": [
+          "campaigns"
+        ],
+        "summary": "Campaign Detail",
+        "operationId": "campaign_detail_api_v1_compliance_campaigns__cid__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/campaigns/{cid}/start": {
+      "post": {
+        "tags": [
+          "campaigns"
+        ],
+        "summary": "Start Campaign",
+        "operationId": "start_campaign_api_v1_compliance_campaigns__cid__start_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/campaigns/{cid}/controls": {
+      "post": {
+        "tags": [
+          "campaigns"
+        ],
+        "summary": "Add Control",
+        "description": "Perubahan lingkup setelah berjalan selalu tercatat beserta alasannya, bukan suntingan diam-diam.",
+        "operationId": "add_control_api_v1_compliance_campaigns__cid__controls_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddControlIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/campaigns/{cid}/submit": {
+      "post": {
+        "tags": [
+          "campaigns"
+        ],
+        "summary": "Submit Campaign",
+        "operationId": "submit_campaign_api_v1_compliance_campaigns__cid__submit_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/campaigns/{cid}/signoff": {
+      "post": {
+        "tags": [
+          "campaigns"
+        ],
+        "summary": "Signoff Campaign",
+        "description": "Penandatangan ≠ setiap penilai pada kampanye (BR-CAS-004-1). Asesmen di dalamnya ikut disahkan.",
+        "operationId": "signoff_campaign_api_v1_compliance_campaigns__cid__signoff_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/campaigns/{cid}/reopen": {
+      "post": {
+        "tags": [
+          "campaigns"
+        ],
+        "summary": "Reopen Campaign",
+        "description": "Informasi baru setelah sign-off → siklus baru; siklus lama dan kesimpulannya tetap utuh.",
+        "operationId": "reopen_campaign_api_v1_compliance_campaigns__cid__reopen_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/occurrences": {
+      "get": {
+        "tags": [
+          "deadlines"
+        ],
+        "summary": "List Occurrences",
+        "description": "Tenggat mendatang/terlambat + dua daftar pengecualian: tenggat tak terurai dan kewajiban berbasis peristiwa.",
+        "operationId": "list_occurrences_api_v1_compliance_occurrences_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 90,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/occurrences/{oid}/decision": {
+      "post": {
+        "tags": [
+          "deadlines"
+        ],
+        "summary": "Decide Occurrence",
+        "description": "Pejabat menandai kemunculan terpenuhi (wajib menunjuk bukti yang sudah diterima) atau tidak terpenuhi (alasan wajib).",
+        "operationId": "decide_occurrence_api_v1_compliance_occurrences__oid__decision_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "oid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Oid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OccurrenceDecisionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/obligations/{ob_id}/occurrences": {
+      "get": {
+        "tags": [
+          "deadlines"
+        ],
+        "summary": "Obligation Occurrences",
+        "operationId": "obligation_occurrences_api_v1_compliance_obligations__ob_id__occurrences_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ob_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ob Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/evidence-requests": {
+      "get": {
+        "tags": [
+          "evidence-requests"
+        ],
+        "summary": "List Requests",
+        "operationId": "list_requests_api_v1_compliance_evidence_requests_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "overdue",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Overdue"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "evidence-requests"
+        ],
+        "summary": "Create Request",
+        "operationId": "create_request_api_v1_compliance_evidence_requests_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/evidence-requests/{rid}/unavailable": {
+      "post": {
+        "tags": [
+          "evidence-requests"
+        ],
+        "summary": "Mark Unavailable",
+        "description": "E11.1: pemilik menyatakan bukti tidak dapat dihasilkan → temuan otomatis, bukan kesenjangan tersembunyi.",
+        "operationId": "mark_unavailable_api_v1_compliance_evidence_requests__rid__unavailable_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/evidence-requests/{rid}/cancel": {
+      "post": {
+        "tags": [
+          "evidence-requests"
+        ],
+        "summary": "Cancel Request",
+        "operationId": "cancel_request_api_v1_compliance_evidence_requests__rid__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/ownership": {
+      "get": {
+        "tags": [
+          "ownership"
+        ],
+        "summary": "Ownership History",
+        "description": "Riwayat pemilik. on_date menjawab \"siapa pemiliknya pada tanggal itu\".",
+        "operationId": "ownership_history_api_v1_compliance_ownership_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "object_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "obligation",
+                "control"
+              ],
+              "type": "string",
+              "title": "Object Type"
+            }
+          },
+          {
+            "name": "object_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Object Id"
+            }
+          },
+          {
+            "name": "on_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "On Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/ownership/pending": {
+      "get": {
+        "tags": [
+          "ownership"
+        ],
+        "summary": "Ownership Pending",
+        "description": "Penetapan yang menunggu konfirmasi SAYA, dan (untuk Manajer) yang menunggu pengesahan.",
+        "operationId": "ownership_pending_api_v1_compliance_ownership_pending_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/compliance/obligations/{ob_id}/owner": {
+      "post": {
+        "tags": [
+          "ownership"
+        ],
+        "summary": "Reassign Obligation",
+        "operationId": "reassign_obligation_api_v1_compliance_obligations__ob_id__owner_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ob_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ob Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/ownership/{oid}/acknowledge": {
+      "post": {
+        "tags": [
+          "ownership"
+        ],
+        "summary": "Acknowledge",
+        "operationId": "acknowledge_api_v1_compliance_ownership__oid__acknowledge_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "oid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Oid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__compliance__ownership__AckIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compliance/ownership/{oid}/approve": {
+      "post": {
+        "tags": [
+          "ownership"
+        ],
+        "summary": "Approve",
+        "description": "Manajer Kepatuhan mengesahkan penetapan (≠ yang menetapkan).",
+        "operationId": "approve_api_v1_compliance_ownership__oid__approve_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "oid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Oid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agent/run": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Run",
+        "operationId": "run_api_v1_agent_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_dict_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/agent/runs": {
+      "get": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Runs",
+        "operationId": "runs_api_v1_agent_runs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/agent/inbox": {
+      "get": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Inbox",
+        "description": "Titik kendali manusia yang menunggu setelah AI bekerja.",
+        "operationId": "inbox_api_v1_agent_inbox_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/agent/batch/{gate}": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Batch",
+        "description": "Konfirmasi label TERPILIH sekaligus. Keputusan kepatuhan tidak dapat disetujui massal.",
+        "operationId": "batch_api_v1_agent_batch__gate__post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "gate",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Gate"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agent/controls/approve": {
+      "post": {
+        "tags": [
+          "agent"
+        ],
+        "summary": "Approve Controls",
+        "description": "Pejabat menetapkan pemilik + mengesahkan kontrol usulan AI; baru setelah ini kontrol menutup gap.",
+        "operationId": "approve_controls_api_v1_agent_controls_approve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseWrapper_list_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",
@@ -7205,6 +10460,24 @@
   },
   "components": {
     "schemas": {
+      "AddControlIn": {
+        "properties": {
+          "control_id": {
+            "type": "string",
+            "title": "Control Id"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "control_id",
+          "reason"
+        ],
+        "title": "AddControlIn"
+      },
       "AnswerIn": {
         "properties": {
           "answer": {
@@ -7225,6 +10498,16 @@
           "answer"
         ],
         "title": "AnswerIn"
+      },
+      "ApplicabilityValue": {
+        "type": "string",
+        "enum": [
+          "APPLICABLE",
+          "PARTIALLY_APPLICABLE",
+          "NOT_APPLICABLE",
+          "REQUIRES_FURTHER_REVIEW"
+        ],
+        "title": "ApplicabilityValue"
       },
       "AssessmentIn": {
         "properties": {
@@ -7290,16 +10573,136 @@
               }
             ],
             "title": "Notes"
+          },
+          "campaign_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campaign Id"
+          },
+          "period_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Start"
+          },
+          "period_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period End"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "risk_rating": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "HIGH",
+                  "MEDIUM",
+                  "LOW"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Rating"
+          },
+          "next_review_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Review Date"
           }
         },
         "type": "object",
         "title": "AssessmentIn",
         "description": "W10: kesimpulan desain & operasional. `result`/`notes` diterima demi kompatibilitas klien lama."
       },
+      "AssessmentType": {
+        "type": "string",
+        "enum": [
+          "DESIGN_ONLY",
+          "OPERATING_EFFECTIVENESS",
+          "BOTH"
+        ],
+        "title": "AssessmentType"
+      },
+      "AutomationLevel": {
+        "type": "string",
+        "enum": [
+          "MANUAL",
+          "SEMI_AUTOMATED",
+          "AUTOMATED"
+        ],
+        "title": "AutomationLevel"
+      },
+      "BatchIn": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ids"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "title": "BatchIn"
+      },
       "Body_upload_action_evidence_api_v1_compliance_actions__aid__evidence_post": {
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           },
@@ -7307,6 +10710,11 @@
             "type": "string",
             "title": "Description",
             "default": ""
+          },
+          "synthetic_acknowledged": {
+            "type": "boolean",
+            "title": "Synthetic Acknowledged",
+            "default": false
           }
         },
         "type": "object",
@@ -7319,6 +10727,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           },
@@ -7326,6 +10735,91 @@
             "type": "string",
             "title": "Description",
             "default": ""
+          },
+          "synthetic_acknowledged": {
+            "type": "boolean",
+            "title": "Synthetic Acknowledged",
+            "default": false
+          },
+          "evidence_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Type"
+          },
+          "period_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Start"
+          },
+          "period_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period End"
+          },
+          "source_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source System"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Until"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "supersedes_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Id"
           }
         },
         "type": "object",
@@ -7338,6 +10832,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           },
@@ -7370,6 +10865,44 @@
           "origin_url"
         ],
         "title": "Body_upload_version_api_v1_corpus_documents__doc_id__versions_post"
+      },
+      "CampaignIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Period Start"
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date",
+            "title": "Period End"
+          },
+          "assessment_type": {
+            "$ref": "#/components/schemas/AssessmentType",
+            "default": "BOTH"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ScopeIn",
+            "default": {
+              "control_ids": [],
+              "obligation_ids": [],
+              "document_ids": [],
+              "themes": []
+            }
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "period_start",
+          "period_end"
+        ],
+        "title": "CampaignIn"
       },
       "ChangeRequest": {
         "properties": {
@@ -7488,6 +11021,20 @@
         ],
         "title": "ConfigIn"
       },
+      "ControlFrequency": {
+        "type": "string",
+        "enum": [
+          "EVENT_DRIVEN",
+          "DAILY",
+          "WEEKLY",
+          "MONTHLY",
+          "QUARTERLY",
+          "SEMI_ANNUAL",
+          "ANNUAL",
+          "CONTINUOUS"
+        ],
+        "title": "ControlFrequency"
+      },
       "ControlIn": {
         "properties": {
           "risk_id": {
@@ -7515,6 +11062,80 @@
               }
             ],
             "title": "Owner Id"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "control_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ControlType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "automation_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutomationLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ControlFrequency"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "responsible_function": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responsible Function"
+          },
+          "expected_evidence_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Evidence Type"
+          },
+          "procedure_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Procedure Reference"
           }
         },
         "type": "object",
@@ -7544,6 +11165,203 @@
           "INEFFECTIVE"
         ],
         "title": "ControlResult"
+      },
+      "ControlType": {
+        "type": "string",
+        "enum": [
+          "PREVENTIVE",
+          "DETECTIVE",
+          "CORRECTIVE"
+        ],
+        "title": "ControlType"
+      },
+      "ControlUpdateIn": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "control_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ControlType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "automation_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutomationLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ControlFrequency"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "responsible_function": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responsible Function"
+          },
+          "expected_evidence_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Evidence Type"
+          },
+          "procedure_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Procedure Reference"
+          }
+        },
+        "type": "object",
+        "title": "ControlUpdateIn"
+      },
+      "CriterionIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "operator": {
+            "type": "string",
+            "enum": [
+              "IN",
+              "NOT_IN",
+              "CONTAINS_ANY",
+              "EXISTS"
+            ],
+            "title": "Operator"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Values",
+            "default": []
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ApplicabilityValue"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "priority": {
+            "type": "integer",
+            "title": "Priority",
+            "default": 100
+          },
+          "citation_provision_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation Provision Version Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "field",
+          "operator",
+          "outcome"
+        ],
+        "title": "CriterionIn",
+        "description": "Contoh: field=entity_type, operator=IN, values=[\"BANK_UMUM\"], outcome=APPLICABLE."
+      },
+      "CuratedIn": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "title": "Document Id"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "url"
+        ],
+        "title": "CuratedIn"
+      },
+      "DeadlineType": {
+        "type": "string",
+        "enum": [
+          "ABSOLUTE_DATE",
+          "RELATIVE_TO_EVENT",
+          "PERIODIC",
+          "NONE"
+        ],
+        "title": "DeadlineType"
       },
       "Decision": {
         "properties": {
@@ -7642,6 +11460,85 @@
         ],
         "title": "DecisionDraftIn"
       },
+      "DecisionEditIn": {
+        "properties": {
+          "decision_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Value"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "cited_provision_version_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cited Provision Version Ids"
+          },
+          "scope_provision_version_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Provision Version Ids"
+          },
+          "review_owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Owner Id"
+          },
+          "review_target_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Target Date"
+          }
+        },
+        "type": "object",
+        "title": "DecisionEditIn"
+      },
       "DecisionIn": {
         "properties": {
           "outcome": {
@@ -7683,8 +11580,7 @@
             "title": "Canonical Number"
           },
           "instrument_type": {
-            "type": "string",
-            "title": "Instrument Type",
+            "$ref": "#/components/schemas/InstrumentType",
             "default": "POJK"
           },
           "issuer": {
@@ -7762,6 +11658,16 @@
               }
             ],
             "title": "Gazette Ref"
+          },
+          "is_synthetic": {
+            "type": "boolean",
+            "title": "Is Synthetic",
+            "default": false
+          },
+          "unverified_source": {
+            "type": "boolean",
+            "title": "Unverified Source",
+            "default": false
           }
         },
         "type": "object",
@@ -7796,6 +11702,11 @@
           "status": {
             "type": "string",
             "title": "Status"
+          },
+          "is_synthetic": {
+            "type": "boolean",
+            "title": "Is Synthetic",
+            "default": false
           }
         },
         "type": "object",
@@ -7836,13 +11747,23 @@
           "instrument_type": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/InstrumentType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unverified_source": {
+            "anyOf": [
+              {
+                "type": "boolean"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Instrument Type"
+            "title": "Unverified Source"
           },
           "issuer": {
             "anyOf": [
@@ -7939,6 +11860,45 @@
         ],
         "title": "DocumentVersionDetailDTO"
       },
+      "DraftIn": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "document_number": {
+            "type": "string",
+            "title": "Document Number"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "document_number"
+        ],
+        "title": "DraftIn"
+      },
+      "EditorialIn": {
+        "properties": {
+          "change_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Change Ids"
+          },
+          "justification": {
+            "type": "string",
+            "title": "Justification"
+          }
+        },
+        "type": "object",
+        "required": [
+          "change_ids",
+          "justification"
+        ],
+        "title": "EditorialIn"
+      },
       "EscalateIn": {
         "properties": {
           "question": {
@@ -8013,10 +11973,36 @@
         ],
         "title": "ExtractIn"
       },
+      "FetchIn": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "effective_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Effective Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "effective_date"
+        ],
+        "title": "FetchIn"
+      },
       "FindingIn": {
         "properties": {
           "obligation_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Obligation Id"
           },
           "title": {
@@ -8099,12 +12085,49 @@
         },
         "type": "object",
         "required": [
-          "obligation_id",
           "title",
           "description",
           "owner_id"
         ],
         "title": "FindingIn"
+      },
+      "Frequency": {
+        "type": "string",
+        "enum": [
+          "ONE_OFF",
+          "EVENT_DRIVEN",
+          "DAILY",
+          "MONTHLY",
+          "QUARTERLY",
+          "SEMI_ANNUAL",
+          "ANNUAL",
+          "CONTINUOUS"
+        ],
+        "title": "Frequency"
+      },
+      "GapIn": {
+        "properties": {
+          "rationale": {
+            "type": "string",
+            "title": "Rationale"
+          },
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
+          },
+          "target_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Target Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rationale",
+          "owner_id",
+          "target_date"
+        ],
+        "title": "GapIn"
       },
       "HTTPValidationError": {
         "properties": {
@@ -8118,6 +12141,32 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "InstrumentType": {
+        "type": "string",
+        "enum": [
+          "UU",
+          "PERPPU",
+          "PP",
+          "PERPRES",
+          "KEPPRES",
+          "PMK",
+          "PERMEN",
+          "POJK",
+          "SEOJK",
+          "PADK",
+          "PDK",
+          "PBI",
+          "PADG",
+          "SEBI",
+          "PO",
+          "PPATK",
+          "PERDA",
+          "PUTUSAN",
+          "OTHER"
+        ],
+        "title": "InstrumentType",
+        "description": "Kosakata tertutup jenis instrumen (DQ-02). Daftar yang sama dijaga CHECK ck_document_instrument (migrasi 022)."
       },
       "LabelIn": {
         "properties": {
@@ -8157,6 +12206,15 @@
           "answer"
         ],
         "title": "LegalAnswerIn"
+      },
+      "Level": {
+        "type": "string",
+        "enum": [
+          "HIGH",
+          "MEDIUM",
+          "LOW"
+        ],
+        "title": "Level"
       },
       "LoginRequest": {
         "properties": {
@@ -8247,6 +12305,331 @@
         "title": "ManualObligationIn",
         "description": "FR-AOM-004 (d): jalur manual (tanpa AI) — selalu tersedia, terutama saat layanan AI tidak tersedia."
       },
+      "MappingIn": {
+        "properties": {
+          "coverage": {
+            "type": "string",
+            "enum": [
+              "FULL",
+              "PARTIAL"
+            ],
+            "title": "Coverage",
+            "default": "FULL"
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          },
+          "gap_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Description"
+          }
+        },
+        "type": "object",
+        "title": "MappingIn"
+      },
+      "ObligationCharacter": {
+        "type": "string",
+        "enum": [
+          "PELAPORAN",
+          "NOTIFIKASI",
+          "TATA_KELOLA",
+          "KONTROL_OPERASIONAL",
+          "LARANGAN",
+          "PENYIMPANAN_REKAMAN",
+          "PENGUNGKAPAN",
+          "PERIZINAN"
+        ],
+        "title": "ObligationCharacter"
+      },
+      "ObligationFields": {
+        "properties": {
+          "plain_language_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plain Language Summary"
+          },
+          "regulated_entity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regulated Entity"
+          },
+          "required_actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Actions"
+          },
+          "prohibited_actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prohibited Actions"
+          },
+          "condition_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition Text"
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Frequency"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deadline_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeadlineType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deadline_expression": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Expression"
+          },
+          "deadline_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Date"
+          },
+          "response_window": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Window"
+          },
+          "trigger_condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Condition"
+          },
+          "reporting_recipient": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporting Recipient"
+          },
+          "required_evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Evidence"
+          },
+          "sunset_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sunset Date"
+          },
+          "materiality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Level"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "obligation_character": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObligationCharacter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sanction_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sanction Reference"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "citation_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation Unit"
+          },
+          "supporting_citation_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supporting Citation Ids"
+          }
+        },
+        "type": "object",
+        "title": "ObligationFields",
+        "description": "Field skema kewajiban FRD §11.3 yang dapat disunting. Hanya field yang dikirim yang diubah."
+      },
+      "OccurrenceDecisionIn": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "MET",
+              "NOT_MET"
+            ],
+            "title": "Status"
+          },
+          "evidence_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "OccurrenceDecisionIn"
+      },
       "OperatingResult": {
         "type": "string",
         "enum": [
@@ -8326,6 +12709,14 @@
             "type": "array",
             "title": "Business Lines",
             "default": []
+          },
+          "attributes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Attributes",
+            "default": {}
           }
         },
         "type": "object",
@@ -8379,6 +12770,20 @@
           "justification": {
             "type": "string",
             "title": "Justification"
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributes"
           }
         },
         "type": "object",
@@ -8386,6 +12791,68 @@
           "justification"
         ],
         "title": "ProfileUpdateIn"
+      },
+      "PromoteIn": {
+        "properties": {
+          "target_type": {
+            "type": "string",
+            "enum": [
+              "OBLIGATION",
+              "APPLICABILITY",
+              "FINDING"
+            ],
+            "title": "Target Type"
+          },
+          "provision_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provision Version Id"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "obligation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Obligation Id"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target_type"
+        ],
+        "title": "PromoteIn"
       },
       "ProvisionCorrection": {
         "properties": {
@@ -8438,6 +12905,37 @@
           "reason"
         ],
         "title": "ReasonIn"
+      },
+      "ReassignIn": {
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "owner_id",
+          "reason"
+        ],
+        "title": "ReassignIn"
+      },
+      "RefreshRequest": {
+        "properties": {
+          "refresh_token": {
+            "type": "string",
+            "title": "Refresh Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "refresh_token"
+        ],
+        "title": "RefreshRequest"
       },
       "RelationshipIn": {
         "properties": {
@@ -8639,6 +13137,14 @@
               }
             ],
             "title": "Period End"
+          },
+          "document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Document Ids",
+            "default": []
           }
         },
         "type": "object",
@@ -8646,6 +13152,98 @@
           "title"
         ],
         "title": "ReportIn"
+      },
+      "RequestIn": {
+        "properties": {
+          "control_id": {
+            "type": "string",
+            "title": "Control Id"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Due Date"
+          },
+          "expected_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Type"
+          },
+          "period_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Start"
+          },
+          "period_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period End"
+          },
+          "campaign_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campaign Id"
+          },
+          "occurrence_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurrence Id"
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "control_id",
+          "description",
+          "due_date"
+        ],
+        "title": "RequestIn"
       },
       "ResolvedCitationDTO": {
         "properties": {
@@ -8668,6 +13266,31 @@
           "hierarchical_path": {
             "type": "string",
             "title": "Hierarchical Path"
+          },
+          "provision_namespace": {
+            "type": "string",
+            "title": "Provision Namespace",
+            "default": "SUBSTANTIVE"
+          },
+          "segmentation_confidence": {
+            "type": "number",
+            "title": "Segmentation Confidence",
+            "default": 0.0
+          },
+          "corrected_by_human": {
+            "type": "boolean",
+            "title": "Corrected By Human",
+            "default": false
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "document_version": {
             "$ref": "#/components/schemas/DocumentVersionDetailDTO"
@@ -8818,6 +13441,43 @@
         "type": "object",
         "title": "ResponseWrapper[list]"
       },
+      "RetireIn": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "superseded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "RetireIn"
+      },
+      "RetireObjectIn": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "RetireObjectIn"
+      },
       "ReviewRequest": {
         "properties": {
           "note": {
@@ -8854,6 +13514,19 @@
         ],
         "title": "RiskAcceptIn"
       },
+      "RiskCategory": {
+        "type": "string",
+        "enum": [
+          "REGULATORY",
+          "OPERATIONAL",
+          "TECHNOLOGY",
+          "FINANCIAL_CRIME",
+          "CONDUCT",
+          "DATA_PRIVACY",
+          "REPORTING"
+        ],
+        "title": "RiskCategory"
+      },
       "RiskIn": {
         "properties": {
           "obligation_id": {
@@ -8864,18 +13537,150 @@
             "type": "string",
             "title": "Title"
           },
-          "severity": {
+          "likelihood": {
+            "$ref": "#/components/schemas/Level"
+          },
+          "impact": {
+            "$ref": "#/components/schemas/Level"
+          },
+          "category": {
+            "$ref": "#/components/schemas/RiskCategory"
+          },
+          "owner_id": {
             "type": "string",
-            "title": "Severity",
-            "default": "MEDIUM"
+            "title": "Owner Id"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "residual_rating": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "LOW",
+                  "MEDIUM",
+                  "HIGH",
+                  "CRITICAL"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Residual Rating"
+          },
+          "acknowledge_duplicate": {
+            "type": "boolean",
+            "title": "Acknowledge Duplicate",
+            "default": false
           }
         },
         "type": "object",
         "required": [
           "obligation_id",
-          "title"
+          "title",
+          "likelihood",
+          "impact",
+          "category",
+          "owner_id"
         ],
-        "title": "RiskIn"
+        "title": "RiskIn",
+        "description": "Peringkat inheren (severity) TIDAK dikirim klien: diturunkan dari kemungkinan × dampak (BR-RCM-001-1)."
+      },
+      "RiskUpdateIn": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "likelihood": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Level"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "impact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Level"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "residual_rating": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "LOW",
+                  "MEDIUM",
+                  "HIGH",
+                  "CRITICAL"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Residual Rating"
+          }
+        },
+        "type": "object",
+        "title": "RiskUpdateIn"
       },
       "RuleIn": {
         "properties": {
@@ -8940,6 +13745,65 @@
         ],
         "title": "RuleUpdateIn"
       },
+      "RunIn": {
+        "properties": {
+          "stages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stages"
+          }
+        },
+        "type": "object",
+        "title": "RunIn"
+      },
+      "ScopeIn": {
+        "properties": {
+          "control_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Control Ids",
+            "default": []
+          },
+          "obligation_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Obligation Ids",
+            "default": []
+          },
+          "document_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Document Ids",
+            "default": []
+          },
+          "themes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Themes",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "ScopeIn",
+        "description": "Gabungan (union) dari semua saringan. Kosong semua = seluruh kontrol aktif."
+      },
       "SelfAssessIn": {
         "properties": {
           "design_answer": {
@@ -8979,6 +13843,30 @@
         ],
         "title": "Severity"
       },
+      "SignIn": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "title": "Outcome"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome"
+        ],
+        "title": "SignIn"
+      },
       "SignoffIn": {
         "properties": {
           "outcome": {
@@ -9003,6 +13891,25 @@
         ],
         "title": "SignoffIn"
       },
+      "SodReassignIn": {
+        "properties": {
+          "checker_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Checker Id"
+          },
+          "justification": {
+            "type": "string",
+            "title": "Justification"
+          }
+        },
+        "type": "object",
+        "required": [
+          "checker_id",
+          "justification"
+        ],
+        "title": "SodReassignIn"
+      },
       "SourceCategory": {
         "type": "string",
         "enum": [
@@ -9015,6 +13922,46 @@
           "OTHER"
         ],
         "title": "SourceCategory"
+      },
+      "SourceDTO": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "origin_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Url"
+          },
+          "retrieved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieved At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "name"
+        ],
+        "title": "SourceDTO"
       },
       "SourceIn": {
         "properties": {
@@ -9308,10 +14255,6 @@
       },
       "ValidateIn": {
         "properties": {
-          "owner_id": {
-            "type": "string",
-            "title": "Owner Id"
-          },
           "plain_language_summary": {
             "anyOf": [
               {
@@ -9322,6 +14265,226 @@
               }
             ],
             "title": "Plain Language Summary"
+          },
+          "regulated_entity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regulated Entity"
+          },
+          "required_actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Actions"
+          },
+          "prohibited_actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prohibited Actions"
+          },
+          "condition_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition Text"
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Frequency"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deadline_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeadlineType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deadline_expression": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Expression"
+          },
+          "deadline_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Date"
+          },
+          "response_window": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Window"
+          },
+          "trigger_condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Condition"
+          },
+          "reporting_recipient": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporting Recipient"
+          },
+          "required_evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Evidence"
+          },
+          "sunset_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sunset Date"
+          },
+          "materiality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Level"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "obligation_character": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObligationCharacter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sanction_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sanction Reference"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "citation_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation Unit"
+          },
+          "supporting_citation_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supporting Citation Ids"
+          },
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
           },
           "low_confidence_reviewed": {
             "type": "boolean",
@@ -9467,6 +14630,47 @@
         },
         "type": "object",
         "title": "NoteIn"
+      },
+      "app__compliance__ownership__AckIn": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "ACKNOWLEDGED",
+              "DECLINED"
+            ],
+            "title": "Outcome"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome"
+        ],
+        "title": "AckIn"
+      },
+      "app__corpus__review__AckIn": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "title": "AckIn"
       },
       "app__corpus__review__NoteIn": {
         "properties": {
