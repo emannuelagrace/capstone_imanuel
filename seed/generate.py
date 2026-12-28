@@ -31,6 +31,7 @@ from app.corpus.review import POPULATION_RULES, THEME_RULES
 from app.corpus.services import get_or_create_source
 from app.platform.auth import hash_password
 from app.platform.models import AppUser, Approval, AuditEvent
+from app.shared.config import settings
 from app.shared.database import SessionLocal
 from app.shared.storage import put_object
 from seed import run as base_seed
@@ -566,6 +567,7 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--anchor", type=date.fromisoformat, default=date.today(), help="Tanggal acuan 'hari ini' (YYYY-MM-DD)")
     args = ap.parse_args()
+    settings.OPENAI_API_KEY = ""   # data demo selalu memakai rule-based-v2: hasilnya sama di setiap mesin dan tidak terkena batas pemakaian LLM
     db = SessionLocal()
     try:
         if db.scalar(select(DocumentVersion.id).where(DocumentVersion.origin_url == MARKER).limit(1)):

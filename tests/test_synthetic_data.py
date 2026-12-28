@@ -18,7 +18,7 @@ DIGEST = """SELECT md5(string_agg(x, '|' ORDER BY x)) FROM (
 
 
 def _run(args, url):
-    env = {**os.environ, "DATABASE_URL": url}
+    env = {**os.environ, "DATABASE_URL": url, "OPENAI_API_KEY": ""}   # tanpa LLM: hasil tetap dan tidak memakai kuota
     return subprocess.run([sys.executable, *args], env=env, capture_output=True, text=True, timeout=300)
 
 

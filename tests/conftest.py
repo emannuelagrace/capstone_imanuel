@@ -35,6 +35,8 @@ def _prepare_test_database() -> None:
     os.environ["DATABASE_URL"] = settings.DATABASE_URL
     # data tes tidak boleh ikut terekspor ke folder data/korpus milik tim
     settings.CORPUS_SYNC_AUTO = False
+    # tes tidak boleh memanggil (dan menghabiskan kuota) layanan LLM
+    settings.OPENAI_API_KEY = ""
 
     # 3) migrasi ke versi terbaru; aman dijalankan berulang (migrasi yang sudah ada dilewati)
     from alembic import command
