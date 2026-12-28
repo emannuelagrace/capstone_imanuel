@@ -188,9 +188,9 @@ AI Gateway ----> OpenAI (hanya bila OPENAI_API_KEY diisi)
 |---|---|---|---|
 | Frontend | React 18, TypeScript, Vite 6 | `web/` | Port 5173; Vite meneruskan `/api` ke `localhost:8000` |
 | API | Python 3.11, FastAPI, SQLAlchemy 2, Pydantic 2 | `app/`, layanan `api` | Port 8000; REST `/api/v1`, JWT Bearer; Swagger di `/docs` |
-| Database | PostgreSQL 16 | layanan `postgres` (`rcip_postgres`) | Skema `corpus`, `compliance`, `platform`; migrasi Alembic 001–022 |
+| Database | PostgreSQL 16 | layanan `postgres` | Skema `corpus`, `compliance`, `platform`; migrasi Alembic 001–022 |
 | Tugas latar | Celery 5 + Redis 7 | layanan `worker`, `redis` | Kirim event outbox tiap 10 detik; aktivasi dokumen jatuh tempo tiap jam |
-| Penyimpanan berkas | Folder lokal `storage/` | volume proyek | MinIO ada di kode tetapi dinonaktifkan di `docker-compose.yml` |
+| Penyimpanan berkas | Folder lokal `storage/` | volume proyek | MinIO didukung kode, tetapi tidak disertakan di berkas compose |
 | OCR | Tesseract (`ind`, `eng`) | image Docker | Membaca PDF hasil pindaian |
 | AI | AI Gateway | `app/ai/gateway.py` | `rule-based-v2` bawaan; OpenAI opsional lewat `OPENAI_API_KEY` |
 | CI | GitHub Actions | `.github/workflows/ci.yml` | Migrasi, seed, validate, pytest, build frontend di setiap push/PR |
@@ -266,7 +266,7 @@ Aturan kerja:
 
 | Item | Nilai |
 |---|---|
-| Repository | https://github.com/vivianawahyu-alt/RCIP_Platform (branch `main`) |
+| Repository | https://github.com/emannuelagrace/capstone_imanuel (branch `main`) |
 | Hak akses GitHub | Pemilik repo menambahkan anggota kelompok penerima sebagai *collaborator* (Settings → Collaborators) |
 | Frontend | http://localhost:5173 |
 | API + Swagger | http://localhost:8000/docs |

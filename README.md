@@ -60,9 +60,8 @@ PostgreSQL, Redis, Python, dan Tesseract **tidak perlu** dipasang di Windows —
 
 ```
 cd /d D:\
-git clone https://github.com/vivianawahyu-alt/RCIP_Platform.git
-cd /d D:\RCIP_Platform
-git checkout main
+git clone https://github.com/emannuelagrace/capstone_imanuel.git
+cd /d D:\capstone_imanuel
 ```
 
 ---
@@ -115,7 +114,7 @@ notepad .env
 | `OPENAI_API_KEY` | Tidak | kosong | Lihat [bagian 4](#4-api-key-dan-llm) |
 | `LLM_MODEL_NAME` | – | `gpt-4o-mini` | Dipakai hanya bila `OPENAI_API_KEY` diisi |
 | `CORPUS_SYNC_AUTO` | – | `true` (bila tidak ditulis) | Sinkronisasi korpus tim lewat folder `data/korpus` (lihat [bagian 6](#6-mengisi-data-awal)) |
-| `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME` | Tidak | – | Dipakai bila MinIO dijalankan (`docker compose --profile minio up -d`); tanpa itu berkas disimpan di folder `storage/` |
+| `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET_NAME` | Tidak | – | Hanya bila memakai server MinIO/S3 sendiri; tanpa itu berkas disimpan di folder `storage/` |
 
 ---
 
@@ -144,7 +143,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Tunggu ±30 detik sampai `rcip_postgres` dan `redis` berstatus **healthy**, serta `api` dan `worker` berstatus **Up**.
+Tunggu ±1 menit (saat pertama kali, korpus tim diimpor lebih dulu) sampai `postgres` dan `redis` berstatus **healthy**, serta `api` dan `worker` berstatus **Up**.
 
 Saat `api` menyala, dua hal terjadi otomatis:
 1. Migrasi database `alembic upgrade head` (001 → 022).
@@ -208,7 +207,7 @@ Generator hanya mau berjalan di **database kosong**. Karena korpus tim diimpor o
 Buka jendela CMD **baru** (biarkan Docker tetap berjalan):
 
 ```
-cd /d D:\RCIP_Platform\web
+cd /d D:\capstone_imanuel\web
 npm install
 npm run dev
 ```
@@ -249,6 +248,8 @@ Akun tambahan **hanya pada Opsi B** (dataset demo lengkap):
 ---
 
 ## 9. Panduan fitur per peran
+
+> Tampilan aplikasi berbahasa Inggris (NFR-27), sedangkan panduan ini memakai istilah Indonesia. Padanannya ada di [docs/user_manual.md](docs/user_manual.md#padanan-istilah-di-layar).
 
 Penjelasan langkah demi langkah per peran ada di [docs/user_manual.md](docs/user_manual.md); skenario demo 17 langkah di [docs/demo_scenario.md](docs/demo_scenario.md). Ringkasannya:
 
@@ -338,7 +339,7 @@ Test memakai database terpisah **`rcip_test`** (dibuat otomatis), sehingga data 
 
 ### Memperbarui kode (data dipertahankan)
 ```
-cd /d D:\RCIP_Platform
+cd /d D:\capstone_imanuel
 git checkout main
 git pull
 docker compose up -d --build
@@ -368,7 +369,7 @@ Salin juga folder `storage/` (berkas PDF dan bukti yang diunggah). File `.sql` d
 
 ### Membuka database secara manual
 ```
-docker exec -it rcip_postgres psql -U rcip -d rcip_db
+docker compose exec postgres psql -U rcip -d rcip_db
 ```
 Isi password dengan nilai `POSTGRES_PASSWORD` dari `.env`.
 
@@ -401,7 +402,7 @@ Panduan operasional lebih lengkap: [docs/deployment_guide.md](docs/deployment_gu
 ## 13. Struktur repository
 
 ```
-RCIP_Platform/
+capstone_imanuel/
 ├── app/                    Backend FastAPI
 │   ├── main.py             Titik masuk API, daftar router, /health, impor korpus saat start
 │   ├── worker.py           Celery: event outbox (10 dtk), aktivasi dokumen (1 jam), tenggat & eskalasi (harian), URL terkurasi (mingguan)
@@ -421,8 +422,8 @@ RCIP_Platform/
 ├── docker/postgres/        pg_hba.conf (semua koneksi database wajib password)
 ├── docker/nginx/           Image web produksi: build frontend + TLS + proksi /api
 ├── scripts/                gen_secret_key.py, gen_permissions_ts.py, backup.sh (cadangan database + berkas)
-├── docker-compose.yml      Pengembangan: postgres, redis, api, worker (MinIO & ClamAV opsional lewat --profile)
-├── docker-compose.prod.yml Produksi: + nginx/TLS, ClamAV, MinIO, penjadwal terpisah, cadangan harian
+├── docker-compose.yml      Pengembangan: postgres, redis, api, worker (ClamAV opsional lewat --profile scan)
+├── docker-compose.prod.yml Produksi: + nginx/TLS, ClamAV, penjadwal terpisah, cadangan harian
 ├── Dockerfile              Image Python 3.11 + Tesseract OCR
 ├── Makefile                Pintasan perintah (make up, make test, make backup, ...)
 └── .env.example            Contoh konfigurasi

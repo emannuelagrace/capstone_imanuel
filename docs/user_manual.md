@@ -12,6 +12,38 @@ Buka `http://localhost:5173`, ketik username dan password akun Anda (akun demo: 
 
 Aturan umum: tombol yang tidak sesuai peran Anda tidak ditampilkan, dan server tetap menolak aksi tersebut. Setiap keputusan bertingkat (6 titik kendali) tidak dapat disetujui oleh orang yang membuatnya.
 
+## Padanan istilah di layar
+
+Tampilan aplikasi berbahasa Inggris (NFR-27). Panduan ini memakai istilah Indonesia; padanannya di layar:
+
+| Menu di panduan | Di layar | Menu di panduan | Di layar |
+|---|---|---|---|
+| Beranda | Home | Keberlakuan | Applicability |
+| Kontrol saya | My controls | Kewajiban | Obligations |
+| Antrian hukum | Legal queue | Risiko & kontrol | Risks and controls |
+| Ruang auditor | Auditor workspace | Tenggat & kepemilikan | Deadlines and owners |
+| Katalog peraturan | Regulation library | Permintaan bukti | Evidence |
+| Korpus & pasal | Corpus management | Asesmen & sign-off | Assessments |
+| Sumber regulasi | Source registry | Kampanye asesmen | Assessment campaigns |
+| Perubahan regulasi | Regulatory changes | Temuan & remediasi | Findings |
+| Tanya regulasi | Regulatory copilot | Laporan kepatuhan | Compliance reports |
+| Asisten AI | AI assistance | Jejak audit / Administrasi | Audit trail / Administration |
+
+| Tombol di panduan | Di layar | Tombol di panduan | Di layar |
+|---|---|---|---|
+| Daftarkan dokumen | Register document | Setujui / Kembalikan | Approve / Return |
+| Unggah versi | Upload version | Beri sign-off | Sign off |
+| Konfirmasi teks / Koreksi teks | Confirm text / Correct text | Pindai kesenjangan | Scan for gaps |
+| Publikasikan | Publish version | Catat temuan | Record finding |
+| Bandingkan | Compare versions | Tambah tindakan | Add action |
+| Konfirmasi material | Confirm material | Ajukan penutupan | Submit for closure |
+| Eskalasi | Ask for a legal position | Tutup temuan | Close finding |
+| Susun keputusan | Prepare decision | Terima risiko | Accept risk |
+| Validasi & ajukan persetujuan | Submit for approval | Bangkitkan draf | Generate report |
+| Ekstrak kewajiban / Susun manual | Draft obligation with AI / Write manually | Tarik versi | Request withdrawal |
+| Tambah kontrol | Add control | Ajukan penerbitan | Submit for issue |
+| Minta bukti | Request evidence | Terbitkan | Issue report |
+
 ## Analis Regulasi (`analyst`)
 
 1. **Korpus & pasal** — daftarkan dokumen, unggah versi (.pdf/.txt), periksa hasil segmentasi pasal, lalu **Publikasikan** (versi terbit tidak dapat diubah). Data dokumen (nomor, judul, jenis, tahun) dapat diubah lewat tombol **Ubah** di daftar dokumen; isian nomor menampilkan contoh format sesuai jenis instrumen dan tahun dibatasi 4 digit.

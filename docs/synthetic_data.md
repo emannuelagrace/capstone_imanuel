@@ -9,7 +9,7 @@ Generator membutuhkan database **kosong** (sudah dimigrasi, belum di-seed) agar 
 ```bash
 # opsi A — database demo terpisah (data kerja di rcip_db tidak tersentuh)
 # createdb meminta password database (nilai POSTGRES_PASSWORD di .env)
-docker exec -it rcip_postgres createdb -U rcip rcip_demo
+docker compose exec postgres createdb -U rcip rcip_demo
 # ${DATABASE_URL%/*} = DATABASE_URL dari .env tanpa nama database; kredensial tidak perlu diketik ulang
 docker compose exec api sh -c 'DATABASE_URL="${DATABASE_URL%/*}/rcip_demo" alembic upgrade head'
 docker compose exec api sh -c 'DATABASE_URL="${DATABASE_URL%/*}/rcip_demo" python -m seed.generate --seed 42'

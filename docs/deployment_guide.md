@@ -14,7 +14,7 @@ Target: satu server lokal/universitas + satu lingkungan demo (asumsi A-07). Diuj
 ## 2. Instalasi baru
 
 ```bash
-cd /d/CapStone/rcip_new           # folder hasil ekstrak
+cd /d/capstone_imanuel            # folder hasil git clone
 cp .env.example .env              # isi JWT_SECRET_KEY acak ≥ 32 karakter untuk server bersama
 docker compose up -d --build
 docker compose exec api alembic upgrade head      # migrasi 001 → 022 (juga berjalan otomatis saat api menyala)
@@ -42,8 +42,7 @@ Login akun demo: `analyst`, `officer`, `owner`, `legal`, `manager`, `auditor`, `
 ## 3. Memperbarui instalasi yang sudah berjalan (data dipertahankan)
 
 ```bash
-make backup   # atau: docker exec rcip_postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > 
-rcip_backup.sql
+make backup   # atau: docker compose exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > rcip_backup.sql
 # ganti kode dengan versi baru, pertahankan .env Anda
 docker compose up -d --build              # --build karena requirements/Dockerfile dapat berubah
 docker compose exec api alembic upgrade head
@@ -82,16 +81,16 @@ Parameter runtime (jendela remediasi, ambang keyakinan AI, SLA reviu, ukuran buk
 | Kesehatan | `curl http://localhost:8000/health` |
 | Metrik | `GET /api/v1/metrics` (login admin/auditor) atau halaman Administrasi |
 | Backup | `make backup` → berkas `.sql`; juga salin folder `storage/` (berkas bukti) |
-| Restore | DB kosong → `docker exec -i rcip_postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backup.sql` |
+| Restore | DB kosong → `docker compose exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backup.sql` |
 | Test | `docker compose exec api pytest -q` (224 test, termasuk generator & evaluasi AI; memakai database terpisah `rcip_test`) |
 | Evaluasi AI | `docker compose exec api python -m app.ai.evaluate` (perlu korpus sintetis) |
 | Regenerasi dokumentasi | `python -m app.api_docs` · `python -m seed.data_dictionary` |
 
 ## 6. Produksi
 
-`docker-compose.prod.yml` berdiri sendiri: nginx dengan TLS (satu-satunya port terbuka, 80 dan 443), API tanpa `--reload`, penjadwal terpisah, ClamAV wajib, MinIO, dan cadangan harian.
+`docker-compose.prod.yml` berdiri sendiri: nginx dengan TLS (satu-satunya port terbuka, 80 dan 443), API tanpa `--reload`, penjadwal terpisah, ClamAV wajib, dan cadangan harian. Berkas unggahan disimpan di volume `app_storage` (image MinIO resmi tidak lagi tersedia di Docker Hub).
 
-1. Lengkapi `.env`: password database, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `JWT_SECRET_KEY` acak, dan `CORS_ORIGINS=https://domain-anda`.
+1. Lengkapi `.env`: password database, `JWT_SECRET_KEY` acak, dan `CORS_ORIGINS=https://domain-anda`.
 2. Letakkan sertifikat di `docker/nginx/certs/fullchain.pem` dan `docker/nginx/certs/privkey.pem`. Untuk percobaan:
    ```bash
    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=localhost" -keyout docker/nginx/certs/privkey.pem -out docker/nginx/certs/fullchain.pem
